@@ -6,8 +6,8 @@ export type { MarketplaceCode }
  * Global product settings. Rename the product here and it changes everywhere.
  */
 export const APP_CONFIG = {
-  name: '[PRODUCT NAME]',
-  shortName: 'PN',
+  name: 'ZONALYTICS',
+  shortName: 'ZL',
   tagline: 'Amazon business reporting',
   logo: '/logo.svg',
   defaultClient: 'wavesrx',

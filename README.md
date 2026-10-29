@@ -1,4 +1,4 @@
-# [PRODUCT NAME]: Amazon reporting dashboard (front end)
+# ZONALYTICS: Amazon reporting dashboard (front end)
 
 Multi-client Amazon business reporting for agency teams: sales, advertising, products, inventory,
 forecasting, profit, launches, weekly/monthly reviews, alerts, Ask the Data and a team workspace.
@@ -7,7 +7,7 @@ This repository is the **front end only**. Every screen runs on realistic mock d
 server routes, behind a typed API layer. Pointing the app at the real backend is one environment
 variable; no page or component code changes.
 
-> Rename the product in `app/config/app.ts` (`APP_CONFIG.name`). The first client is **Waves RX**;
+> The product name lives in one place: `app/config/app.ts` (`APP_CONFIG.name`). The first client is **Waves RX**;
 > two demo clients (Northwind Home, Kestrel Outdoors) prove the multi-client switcher.
 
 ---
