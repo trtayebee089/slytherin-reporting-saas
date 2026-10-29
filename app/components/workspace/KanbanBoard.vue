@@ -35,7 +35,7 @@ watch(
   { immediate: true },
 )
 
-const today = dayjs().format('YYYY-MM-DD')
+const today = todayIso()
 const byColumn = (status: TaskStatus) =>
   local.value.filter((t) => t.status === status).sort((a, b) => a.order - b.order)
 

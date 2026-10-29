@@ -85,6 +85,13 @@ export interface TimePoint {
 
 /* ───────────────────────────── Auth ───────────────────────────── */
 
+export interface UserPreferences {
+  /** IANA timezone used for every date and time in the UI, e.g. "Asia/Dhaka" */
+  timezone: string
+  /** Marketplace the dashboard opens on when a link does not specify one */
+  defaultMarketplace: MarketplaceFilter
+}
+
 export interface AuthUser {
   id: string
   name: string
@@ -93,6 +100,7 @@ export interface AuthUser {
   avatarUrl: string | null
   /** Client ids this user may access */
   clients: string[]
+  preferences: UserPreferences
 }
 
 /** POST /auth/login */

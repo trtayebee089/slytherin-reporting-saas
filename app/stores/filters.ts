@@ -53,9 +53,14 @@ export const useFiltersStore = defineStore('filters', () => {
   const compare = ref<CompareMode>(DEFAULTS.compare)
   const asins = ref<string[]>([])
   /** Latest date with complete data; set from GET /meta */
-  const anchor = ref<string>(
-    dayjs().tz(APP_CONFIG.defaultTimezone).subtract(3, 'day').format('YYYY-MM-DD'),
-  )
+  const anchor = ref<string>(todayIso(-3))
+  /**
+   * The user's default marketplace (Settings › Profile). It is what a URL without `mp` means,
+   * so a link that says nothing about marketplace opens on the user's default.
+   */
+  const defaultMarketplace = ref<MarketplaceFilter>(DEFAULTS.marketplace)
+  /** Has the marketplace been chosen by a URL or by the user yet? */
+  const marketplaceChosen = ref(false)
 
   const range = computed<DateRange>(() => {
     if (preset.value === 'custom' && customRange.value) return customRange.value
@@ -82,7 +87,7 @@ export const useFiltersStore = defineStore('filters', () => {
   const urlQuery = computed<Record<string, string>>(() => {
     const q: Record<string, string> = {}
     if (client.value !== APP_CONFIG.defaultClient) q.client = client.value
-    if (marketplace.value !== DEFAULTS.marketplace) q.mp = marketplace.value
+    if (marketplace.value !== defaultMarketplace.value) q.mp = marketplace.value
     if (preset.value !== DEFAULTS.preset) q.period = preset.value
     if (preset.value === 'custom') {
       q.from = range.value.from
@@ -98,8 +103,9 @@ export const useFiltersStore = defineStore('filters', () => {
   function applyQuery(query: LocationQuery) {
     client.value = one(query.client) ?? APP_CONFIG.defaultClient
     const mp = one(query.mp)?.toUpperCase()
-    marketplace.value =
-      mp && (MARKETPLACE_CODES as string[]).includes(mp) ? (mp as MarketplaceFilter) : 'ALL'
+    const valid = mp === 'ALL' || (MARKETPLACE_CODES as string[]).includes(mp ?? '')
+    marketplace.value = mp && valid ? (mp as MarketplaceFilter) : defaultMarketplace.value
+    marketplaceChosen.value = true
     const p = one(query.period) as PeriodPreset | undefined
     preset.value = p && PERIOD_PRESETS.some((x) => x.value === p) ? p : DEFAULTS.preset
     offset.value = Math.max(0, Math.min(36, Number(one(query.offset)) || 0))
@@ -121,11 +127,18 @@ export const useFiltersStore = defineStore('filters', () => {
     client.value = id
     // ASINs and marketplaces belong to a client
     asins.value = []
-    marketplace.value = 'ALL'
+    marketplace.value = defaultMarketplace.value
   }
 
   function setMarketplace(mp: MarketplaceFilter) {
     marketplace.value = mp
+    marketplaceChosen.value = true
+  }
+
+  /** Set the user's default; it also becomes the current marketplace until one is chosen. */
+  function setDefaultMarketplace(mp: MarketplaceFilter) {
+    defaultMarketplace.value = mp
+    if (!marketplaceChosen.value) marketplace.value = mp
   }
 
   function setPreset(p: PeriodPreset) {
@@ -157,7 +170,7 @@ export const useFiltersStore = defineStore('filters', () => {
   }
 
   function reset() {
-    marketplace.value = DEFAULTS.marketplace
+    marketplace.value = defaultMarketplace.value
     preset.value = DEFAULTS.preset
     offset.value = DEFAULTS.offset
     customRange.value = null
@@ -174,6 +187,8 @@ export const useFiltersStore = defineStore('filters', () => {
     compare,
     asins,
     anchor,
+    defaultMarketplace,
+    marketplaceChosen,
     range,
     comparison,
     canStepForward,
@@ -188,6 +203,7 @@ export const useFiltersStore = defineStore('filters', () => {
     setCompare,
     setAsins,
     setAnchor,
+    setDefaultMarketplace,
     reset,
   }
 })

@@ -117,7 +117,7 @@ async function runBulk(patch: AlertUpdateRequest, message: string) {
     await refresh()
   }
 }
-const snoozeUntil = (days: number) => dayjs().add(days, 'day').format('YYYY-MM-DD')
+const snoozeUntil = (days: number) => todayIso(days)
 const bulkAssignItems = computed(() =>
   (members.value ?? []).map((m) => ({
     label: m.name,

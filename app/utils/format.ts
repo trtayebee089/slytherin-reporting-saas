@@ -11,6 +11,29 @@ dayjs.extend(isoWeek)
 
 export { dayjs }
 
+/* ───────── User timezone ───────── */
+
+/** Client-side copy of the user's timezone, kept in sync by plugins/preferences.ts */
+let clientTimezone: string | null = null
+
+export function setClientTimezone(tz: string | null) {
+  clientTimezone = tz
+}
+
+/**
+ * The signed-in user's timezone (Settings › Profile). Read per request on the server so the
+ * server render and the client hydrate with identical dates.
+ */
+export function currentTimezone(): string {
+  const fromApp = tryUseNuxtApp()?.$userTimezone?.()
+  return fromApp || (import.meta.client ? clientTimezone : null) || APP_CONFIG.defaultTimezone
+}
+
+/** Today (plus an optional offset) as YYYY-MM-DD in the user's timezone */
+export function todayIso(offsetDays = 0): string {
+  return dayjs().tz(currentTimezone()).add(offsetDays, 'day').format('YYYY-MM-DD')
+}
+
 const CURRENCY_LOCALE: Record<Currency, string> = {
   USD: 'en-US',
   GBP: 'en-GB',
@@ -91,7 +114,7 @@ export function formatNumber(value: number | null | undefined, decimals = 0): st
 export function formatDate(
   value: string | Date,
   format = 'MMM D, YYYY',
-  tz: string = APP_CONFIG.defaultTimezone,
+  tz: string = currentTimezone(),
 ): string {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return dayjs(value).format(format)

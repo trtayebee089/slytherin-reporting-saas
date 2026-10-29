@@ -115,7 +115,7 @@ function snoozeItems(alert: AlertItem): DropdownMenuItem[] {
     label,
     icon: 'i-lucide-alarm-clock',
     onSelect: () => {
-      const until = dayjs().add(days, 'day').format('YYYY-MM-DD')
+      const until = todayIso(days)
       items.value = items.value.filter((x) => x.id !== alert.id)
       void patch(
         alert,

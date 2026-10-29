@@ -825,6 +825,10 @@ let profile: UserProfile = {
   defaultMarketplace: 'ALL',
 }
 
+export function getProfile(): UserProfile {
+  return profile
+}
+
 export function saveProfile(patch: Partial<UserProfile>): UserProfile {
   // Email belongs to the identity provider; it cannot be changed here
   profile = { ...profile, ...patch, email: profile.email }

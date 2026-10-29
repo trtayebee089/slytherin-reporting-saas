@@ -54,7 +54,14 @@ async function save() {
       timezone: form.timezone,
       defaultMarketplace: form.defaultMarketplace,
     })
-    if (auth.user) auth.setUser({ ...auth.user, name: form.name })
+    if (auth.user) {
+      auth.setUser({
+        ...auth.user,
+        name: form.name,
+        preferences: { timezone: form.timezone, defaultMarketplace: form.defaultMarketplace },
+      })
+    }
+    useFiltersStore().setDefaultMarketplace(form.defaultMarketplace)
     toast.add({ title: 'Profile saved', icon: 'i-lucide-check', color: 'success', duration: 2000 })
     emit('saved')
   } catch (e) {

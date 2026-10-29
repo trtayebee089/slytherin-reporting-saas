@@ -14,7 +14,7 @@ const { charts, tables } = useExportRegistry()
 
 const pageName = computed(() => route.path.replace(/^\//, '').replace(/\//g, '-') || 'overview')
 const fileBase = computed(
-  () => `${ui.activeClient.id}-${pageName.value}-${dayjs().format('YYYY-MM-DD')}`,
+  () => `${ui.activeClient.id}-${pageName.value}-${todayIso()}`,
 )
 
 async function png() {

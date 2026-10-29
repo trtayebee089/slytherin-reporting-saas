@@ -134,7 +134,7 @@ const assignee = computed({
         @click="
           emit('update', {
             status: 'snoozed',
-            snoozedUntil: dayjs().add(3, 'day').format('YYYY-MM-DD'),
+            snoozedUntil: todayIso(3),
           })
         "
       />

@@ -6,7 +6,7 @@ const { data, pending, error, refresh } = useWorkspace()
 
 const assignee = ref<string>('all')
 const overdueOnly = ref(false)
-const today = dayjs().format('YYYY-MM-DD')
+const today = todayIso()
 
 const assignees = computed(() => [
   { value: 'all', label: 'Everyone' },

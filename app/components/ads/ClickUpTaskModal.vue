@@ -18,7 +18,7 @@ const form = reactive({
   description: '',
   assignee: '',
   priority: 'normal' as 'urgent' | 'high' | 'normal' | 'low',
-  due: dayjs().add(2, 'day').format('YYYY-MM-DD'),
+  due: todayIso(2),
 })
 const saving = ref(false)
 

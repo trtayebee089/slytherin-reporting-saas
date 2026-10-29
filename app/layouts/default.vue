@@ -10,6 +10,8 @@ const periodLabel = usePeriodLabel()
 const { data: meta } = await useAppMeta()
 watch(meta, (m) => m && ui.setMeta(m), { immediate: true })
 
+// A link without `mp` opens on the user's default marketplace (Settings › Profile)
+filters.setDefaultMarketplace(useAuthStore().user?.preferences?.defaultMarketplace ?? 'ALL')
 useFiltersUrlSync()
 
 // Sidebar badge: unread open alerts for the current client and marketplace
