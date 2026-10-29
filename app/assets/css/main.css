@@ -1,0 +1,123 @@
+@import 'tailwindcss';
+@import '@nuxt/ui';
+
+/*
+ * Design tokens
+ * ─────────────
+ * Brand accent: change the `--color-brand-*` scale below to re-skin the whole app.
+ * It is mapped to Nuxt UI's `primary` color in app.config.ts.
+ */
+@theme static {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-50: oklch(0.97 0.014 268);
+  --color-brand-100: oklch(0.94 0.03 268);
+  --color-brand-200: oklch(0.88 0.06 268);
+  --color-brand-300: oklch(0.8 0.1 268);
+  --color-brand-400: oklch(0.7 0.15 268);
+  --color-brand-500: oklch(0.6 0.19 268);
+  --color-brand-600: oklch(0.52 0.2 268);
+  --color-brand-700: oklch(0.45 0.18 268);
+  --color-brand-800: oklch(0.38 0.14 268);
+  --color-brand-900: oklch(0.32 0.1 268);
+  --color-brand-950: oklch(0.22 0.07 268);
+}
+
+:root {
+  --ui-radius: 0.375rem;
+  --ui-header-height: 3.5rem;
+
+  /* App surfaces: slate page background, white cards */
+  --app-bg: color-mix(in oklch, var(--ui-color-neutral-50) 40%, var(--ui-color-neutral-100));
+  --app-card: #fff;
+  --app-sidebar: #fff;
+
+  /* Semantic metric colors (used by DeltaBadge, charts, status chips) */
+  --metric-positive: var(--ui-success);
+  --metric-negative: var(--ui-error);
+  --metric-warning: var(--ui-warning);
+  --metric-neutral: var(--ui-color-neutral-500);
+
+  /* Chart palette, read by chart components at runtime */
+  --chart-current: var(--ui-primary);
+  --chart-previous: var(--ui-color-neutral-400);
+  --chart-last-year: var(--color-amber-500);
+  --chart-grid: var(--ui-color-neutral-200);
+  --chart-axis: var(--ui-color-neutral-500);
+
+  /* Categorical series (distinct hues; brand first) */
+  --chart-1: var(--ui-primary);
+  --chart-2: var(--color-teal-500);
+  --chart-3: var(--color-amber-500);
+  --chart-4: var(--color-rose-500);
+  --chart-5: var(--color-sky-500);
+  --chart-6: var(--color-violet-500);
+}
+
+.dark {
+  --app-bg: var(--ui-color-neutral-950);
+  --app-card: var(--ui-color-neutral-900);
+  --app-sidebar: var(--ui-color-neutral-900);
+
+  --metric-neutral: var(--ui-color-neutral-400);
+
+  --chart-previous: var(--ui-color-neutral-500);
+  --chart-last-year: var(--color-amber-400);
+  --chart-grid: var(--ui-color-neutral-800);
+  --chart-axis: var(--ui-color-neutral-400);
+
+  --chart-2: var(--color-teal-400);
+  --chart-3: var(--color-amber-400);
+  --chart-4: var(--color-rose-400);
+  --chart-5: var(--color-sky-400);
+  --chart-6: var(--color-violet-400);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--app-bg);
+  }
+
+  body {
+    /* Numbers line up in every table, KPI and chart label */
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ui-primary);
+    outline-offset: 2px;
+  }
+}
+
+@utility num {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility card {
+  background-color: var(--app-card);
+  border: 1px solid var(--ui-border);
+  border-radius: calc(var(--ui-radius) * 2);
+}
+
+/* Presentation mode: larger type, highlighted current section */
+html.present-mode {
+  font-size: 118%;
+}
+
+html.present-mode [data-present-section] {
+  scroll-margin-top: 1.5rem;
+  transition: box-shadow 0.2s ease;
+}
+
+html.present-mode .present-active {
+  box-shadow: 0 0 0 2px var(--ui-primary);
+}
+
+@media print {
+  html.present-mode {
+    font-size: 100%;
+  }
+}

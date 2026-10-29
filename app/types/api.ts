@@ -1,0 +1,974 @@
+/**
+ * API contract between this front end and the backend.
+ *
+ * Every request and response shape lives here. The mock server (server/api/mock/**)
+ * implements exactly these types, and the real backend must do the same.
+ *
+ * Conventions
+ * - Dates are calendar dates `YYYY-MM-DD` in the marketplace's reporting day; timestamps are ISO 8601 UTC.
+ * - Money values are plain numbers in `currency` of the enclosing response (all marketplaces → USD).
+ * - Ratios (TACoS, conversion, change…) are fractions: 0.165 means 16.5 %.
+ * - `change` is relative change vs the comparison period: (current − previous) / previous, or null.
+ * - This file has no imports so both the app and the server can use it.
+ */
+
+/* ───────────────────────────── Shared primitives ───────────────────────────── */
+
+export type MarketplaceCode = 'US' | 'UK' | 'CA' | 'AU'
+export type MarketplaceFilter = MarketplaceCode | 'ALL'
+export type Currency = 'USD' | 'GBP' | 'CAD' | 'AUD'
+export type CompareMode = 'previous' | 'last_year' | 'none'
+export type PeriodPreset = 'biweek' | 'week' | 'month' | 'quarter' | 'ytd' | 'custom'
+export type Granularity = 'day' | 'week' | 'month'
+export type SortDirection = 'asc' | 'desc'
+export type Role = 'admin' | 'team_lead' | 'analyst' | 'client_viewer'
+
+/** ISO calendar date, `YYYY-MM-DD` */
+export type ISODate = string
+/** ISO 8601 timestamp */
+export type ISODateTime = string
+
+export interface DateRange {
+  from: ISODate
+  to: ISODate
+}
+
+/**
+ * Query parameters accepted by every analytics/list endpoint.
+ * `asin` is a comma-separated list of parent or child ASINs; a parent expands to its children.
+ * `sort` is `<field>:<asc|desc>`, e.g. `sales:desc`.
+ */
+export interface ListQuery {
+  client: string
+  marketplace: MarketplaceFilter
+  from: ISODate
+  to: ISODate
+  compare: CompareMode
+  asin?: string
+  page?: number
+  pageSize?: number
+  sort?: string
+}
+
+export interface Paginated<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** Echo of the resolved period, returned by every analytics response. */
+export interface PeriodContext {
+  current: DateRange
+  comparison: DateRange | null
+  compare: CompareMode
+  currency: Currency
+  marketplace: MarketplaceFilter
+}
+
+/** A KPI value with its comparison. */
+export interface MetricValue {
+  value: number
+  previous: number | null
+  change: number | null
+}
+
+/** A KPI value plus a daily sparkline for the current period. */
+export interface KpiMetric extends MetricValue {
+  spark: number[]
+}
+
+export interface TimePoint {
+  date: ISODate
+  value: number
+}
+
+/* ───────────────────────────── Auth ───────────────────────────── */
+
+export interface AuthUser {
+  id: string
+  name: string
+  email: string
+  role: Role
+  avatarUrl: string | null
+  /** Client ids this user may access */
+  clients: string[]
+}
+
+/** POST /auth/login */
+export interface LoginRequest {
+  email: string
+  password: string
+  remember: boolean
+}
+
+/** POST /auth/login → */
+export interface LoginResponse {
+  token: string
+  /** Seconds until the token expires */
+  expiresIn: number
+  user: AuthUser
+}
+
+/** GET /auth/me → */
+export type MeResponse = AuthUser
+
+/* ───────────────────────────── Meta ───────────────────────────── */
+
+export interface Client {
+  id: string
+  name: string
+  marketplaces: MarketplaceCode[]
+  timezone: string
+}
+
+export type FreshnessStatus = 'fresh' | 'stale' | 'outdated'
+
+export interface MarketplaceFreshness {
+  marketplace: MarketplaceCode
+  dataThrough: ISODate
+  lastSyncAt: ISODateTime
+  status: FreshnessStatus
+}
+
+/** GET /meta → app bootstrap data */
+export interface MetaResponse {
+  clients: Client[]
+  freshness: MarketplaceFreshness[]
+  /** Latest date with complete data across all marketplaces; period presets anchor on it */
+  dataThrough: ISODate
+}
+
+/** GET /products/options?client&marketplace → used by the product filter */
+export interface ProductOption {
+  asin: string
+  parentAsin: string | null
+  title: string
+  sku: string | null
+  isParent: boolean
+}
+
+/* ───────────────────────────── Alerts (shared by several pages) ───────────────────────────── */
+
+export type Severity = 'critical' | 'high' | 'medium' | 'low'
+export type AlertSource = 'Inventory' | 'Ads' | 'Sales' | 'Compliance' | 'Reviews' | 'ClickUp'
+export type AlertStatus = 'open' | 'snoozed' | 'resolved'
+
+export interface AlertItem {
+  id: string
+  severity: Severity
+  title: string
+  description: string
+  source: AlertSource
+  marketplace: MarketplaceCode
+  asin: string | null
+  owner: string | null
+  status: AlertStatus
+  read: boolean
+  createdAt: ISODateTime
+  snoozedUntil: ISODate | null
+  /** Optional evidence chart shown in the alert drawer */
+  metric: {
+    name: string
+    format: 'money' | 'percent' | 'number'
+    threshold: number | null
+    series: TimePoint[]
+  } | null
+}
+
+/* ───────────────────────────── Overview ───────────────────────────── */
+
+export interface OverviewKpis {
+  sales: KpiMetric
+  units: KpiMetric
+  orders: KpiMetric
+  tacos: KpiMetric
+  adSalesShare: KpiMetric
+  contributionMargin: KpiMetric
+}
+
+export interface DailyComparisonPoint {
+  date: ISODate
+  /** Matching date in the previous period (null when compare=none) */
+  previousDate: ISODate | null
+  lastYearDate: ISODate
+  current: number
+  previous: number | null
+  lastYear: number
+}
+
+export interface GoalPacing {
+  id: string
+  label: string
+  metric: 'sales' | 'margin'
+  marketplace: MarketplaceFilter
+  month: string
+  target: number
+  actual: number
+  /** Fraction of the month elapsed (0–1) */
+  elapsed: number
+  /** actual ÷ (target × elapsed) */
+  pace: number
+  status: 'on_track' | 'at_risk' | 'behind'
+  format: 'money' | 'percent'
+}
+
+export type ChecklistStatus = 'missing' | 'draft' | 'ready'
+
+export interface ChecklistItem {
+  id: string
+  marketplace: MarketplaceCode
+  kind: 'sales_note' | 'tacos_note' | 'top_movers' | 'risks'
+  label: string
+  status: ChecklistStatus
+  owner: string
+}
+
+export interface MarketplaceBreakdownRow {
+  marketplace: MarketplaceCode
+  currency: Currency
+  sales: number
+  salesUsd: number
+  units: number
+  tacos: number
+  margin: number
+  salesChange: number | null
+  unitsChange: number | null
+}
+
+/** GET /overview → */
+export interface OverviewResponse {
+  period: PeriodContext
+  kpis: OverviewKpis
+  tacosTarget: number
+  daily: DailyComparisonPoint[]
+  goals: GoalPacing[]
+  attention: AlertItem[]
+  checklist: ChecklistItem[]
+  marketplaces: MarketplaceBreakdownRow[]
+}
+
+/* ───────────────────────────── Sales ───────────────────────────── */
+
+export interface SalesKpis {
+  sales: KpiMetric
+  units: KpiMetric
+  sessions: KpiMetric
+  conversionRate: KpiMetric
+  buyBoxPct: KpiMetric
+  averageOrderValue: KpiMetric
+}
+
+export interface SalesTrendPoint {
+  /** First day of the bucket */
+  date: ISODate
+  sales: number
+  units: number
+  orders: number
+  sessions: number
+  conversionRate: number
+  buyBoxPct: number
+  averageOrderValue: number
+}
+
+/** GET /sales?…&granularity= → */
+export interface SalesResponse {
+  period: PeriodContext
+  granularity: Granularity
+  kpis: SalesKpis
+  trend: SalesTrendPoint[]
+  /** Same buckets for the comparison period (empty when compare=none) */
+  comparisonTrend: SalesTrendPoint[]
+}
+
+export interface SalesAsinRow {
+  asin: string
+  parentAsin: string | null
+  title: string
+  sku: string | null
+  isParent: boolean
+  sales: number
+  salesChange: number | null
+  units: number
+  unitsChange: number | null
+  orders: number
+  sessions: number
+  conversionRate: number
+  buyBoxPct: number
+  averageOrderValue: number
+  adSales: number
+  tacos: number
+  children?: SalesAsinRow[]
+}
+
+/** GET /sales/asins → Paginated over parent rows; children are nested. Sort fields: any numeric column. */
+export type SalesAsinsResponse = Paginated<SalesAsinRow> & { period: PeriodContext }
+
+/* ───────────────────────────── Advertising ───────────────────────────── */
+
+export type AdType = 'SP' | 'SB' | 'SD'
+export type AdStatus = 'enabled' | 'paused' | 'archived'
+
+export interface AdvertisingKpis {
+  spend: KpiMetric
+  adSales: KpiMetric
+  acos: KpiMetric
+  roas: KpiMetric
+  tacos: KpiMetric
+  cpc: KpiMetric
+  ctr: KpiMetric
+}
+
+export interface AdDailyPoint {
+  date: ISODate
+  spend: Record<AdType, number>
+  sales: Record<AdType, number>
+  totalSales: number
+}
+
+export interface BudgetPacingRow {
+  campaignId: string
+  campaignName: string
+  type: AdType
+  marketplace: MarketplaceCode
+  monthlyBudget: number
+  spendMtd: number
+  /** Fraction of month elapsed */
+  elapsed: number
+  /** spendMtd ÷ (monthlyBudget × elapsed) */
+  pace: number
+  status: 'under' | 'on_pace' | 'over'
+}
+
+export interface WastedSpendRow {
+  id: string
+  level: 'target' | 'search_term'
+  text: string
+  campaignId: string
+  campaignName: string
+  marketplace: MarketplaceCode
+  spend: number
+  clicks: number
+}
+
+/** GET /advertising → */
+export interface AdvertisingResponse {
+  period: PeriodContext
+  kpis: AdvertisingKpis
+  daily: AdDailyPoint[]
+  byType: Array<{ type: AdType; spend: number; sales: number; acos: number }>
+  budgetPacing: BudgetPacingRow[]
+  wastedSpend: WastedSpendRow[]
+  wastedTotal: number
+}
+
+export interface AdPerformance {
+  impressions: number
+  clicks: number
+  spend: number
+  sales: number
+  orders: number
+  ctr: number
+  cpc: number
+  acos: number
+  roas: number
+  conversionRate: number
+  spendChange: number | null
+  salesChange: number | null
+}
+
+export interface CampaignRow extends AdPerformance {
+  id: string
+  name: string
+  type: AdType
+  status: AdStatus
+  marketplace: MarketplaceCode
+  dailyBudget: number
+  targeting: 'manual' | 'auto'
+}
+
+export interface AdGroupRow extends AdPerformance {
+  id: string
+  name: string
+  campaignId: string
+  campaignName: string
+  type: AdType
+  status: AdStatus
+  marketplace: MarketplaceCode
+  defaultBid: number
+}
+
+export interface TargetRow extends AdPerformance {
+  id: string
+  text: string
+  matchType: 'exact' | 'phrase' | 'broad' | 'asin' | 'category' | 'audience'
+  adGroupId: string
+  campaignId: string
+  campaignName: string
+  type: AdType
+  status: AdStatus
+  marketplace: MarketplaceCode
+  bid: number
+}
+
+export interface SearchTermRow extends AdPerformance {
+  id: string
+  searchTerm: string
+  targetId: string
+  targetText: string
+  campaignId: string
+  campaignName: string
+  type: AdType
+  marketplace: MarketplaceCode
+}
+
+/**
+ * Extra filters for the advertising tables:
+ * GET /advertising/{campaigns|ad-groups|targets|search-terms}?…&status&type&minSpend&campaignId&search
+ */
+export interface AdTableQuery extends ListQuery {
+  status?: AdStatus | 'all'
+  type?: AdType | 'all'
+  minSpend?: number
+  campaignId?: string
+  search?: string
+}
+
+export type CampaignsResponse = Paginated<CampaignRow>
+export type AdGroupsResponse = Paginated<AdGroupRow>
+export type TargetsResponse = Paginated<TargetRow>
+export type SearchTermsResponse = Paginated<SearchTermRow>
+
+/* ───────────────────────────── Products ───────────────────────────── */
+
+export type StockHealth = 'healthy' | 'low' | 'critical' | 'overstock' | 'out_of_stock'
+
+export interface ProductCard {
+  asin: string
+  parentAsin: string | null
+  title: string
+  sku: string | null
+  imageUrl: string | null
+  /** Category used for the image placeholder icon */
+  category: string
+  price: number
+  rating: number
+  reviewCount: number
+  bsr: number | null
+  bsrCategory: string
+  sales: number
+  salesChange: number | null
+  units: number
+  marginPct: number
+  stockHealth: StockHealth
+  daysOfCover: number | null
+  launchDate: ISODate
+}
+
+/** GET /products?…&search → Paginated product cards (child ASINs). Sort: sales|units|margin|rating|price|bsr */
+export type ProductsResponse = Paginated<ProductCard> & { period: PeriodContext }
+
+export interface ListingIssue {
+  id: string
+  severity: Severity
+  title: string
+  detail: string
+  detectedAt: ISODate
+}
+
+export interface ProductNote {
+  id: string
+  author: string
+  body: string
+  createdAt: ISODateTime
+}
+
+/** POST /products/:asin/notes → ProductNote */
+export interface CreateNoteRequest {
+  body: string
+}
+
+export interface ProductDailyPoint {
+  date: ISODate
+  sales: number
+  units: number
+  sessions: number
+  adSpend: number
+  adSales: number
+  tacos: number
+}
+
+/** GET /products/:asin → */
+export interface ProductDetailResponse {
+  period: PeriodContext
+  product: ProductCard & {
+    brand: string
+    bulletCount: number
+    imageCount: number
+    hasAplus: boolean
+    variations: Array<{ asin: string; title: string }>
+  }
+  kpis: {
+    sales: KpiMetric
+    units: KpiMetric
+    sessions: KpiMetric
+    conversionRate: KpiMetric
+    adSpend: KpiMetric
+    tacos: KpiMetric
+  }
+  daily: ProductDailyPoint[]
+  inventory: InventoryRow[]
+  reviewsTrend: Array<{ month: string; rating: number; reviews: number; newReviews: number }>
+  listingIssues: ListingIssue[]
+  notes: ProductNote[]
+}
+
+/* ───────────────────────────── Inventory & Operations ───────────────────────────── */
+
+export interface InventoryRow {
+  asin: string
+  parentAsin: string | null
+  title: string
+  sku: string | null
+  marketplace: MarketplaceCode
+  available: number
+  inbound: number
+  reserved: number
+  /** Average units/day over the last 30 days */
+  velocity: number
+  daysOfCover: number | null
+  projectedStockout: ISODate | null
+  suggestedRestock: number
+  status: StockHealth
+}
+
+export interface FbaCapacity {
+  marketplace: MarketplaceCode
+  unit: 'cubic_feet'
+  limit: number
+  used: number
+  months: Array<{ month: string; limit: number; projectedUse: number }>
+}
+
+export interface InboundShipment {
+  id: string
+  name: string
+  marketplace: MarketplaceCode
+  status: 'working' | 'shipped' | 'in_transit' | 'receiving' | 'closed'
+  units: number
+  skus: number
+  createdAt: ISODate
+  eta: ISODate
+  destination: string
+}
+
+export interface AccountHealth {
+  marketplace: MarketplaceCode
+  onTimeDeliveryRate: number
+  onTimeDeliveryTarget: number
+  lateShipmentRate: number
+  lateShipmentTarget: number
+  orderDefectRate: number
+  complianceIssues: number
+  status: 'good' | 'at_risk' | 'critical'
+}
+
+/** GET /inventory?…&status → */
+export interface InventoryResponse {
+  asOf: ISODate
+  rows: InventoryRow[]
+  summary: Record<StockHealth, number>
+  capacity: FbaCapacity[]
+  shipments: InboundShipment[]
+  accountHealth: AccountHealth[]
+}
+
+/* ───────────────────────────── Forecasting ───────────────────────────── */
+
+export interface ForecastPoint {
+  date: ISODate
+  actual: number | null
+  forecast: number | null
+  lower: number | null
+  upper: number | null
+}
+
+export interface RunwaySeries {
+  asin: string
+  title: string
+  marketplace: MarketplaceCode
+  stockoutDate: ISODate | null
+  points: Array<{ date: ISODate; units: number }>
+}
+
+/** Inputs for the client-side ad budget scenario (sales = base × (1 + Δbudget)^elasticity) */
+export interface AdScenarioBaseline {
+  /** Next-30-day projections at the current budget */
+  sales: number
+  adSales: number
+  organicSales: number
+  adSpend: number
+  tacos: number
+  /** Elasticity of ad sales to spend (diminishing returns, 0–1) */
+  adSalesElasticity: number
+  /** Halo: organic sales lift per 1.0 relative ad sales change */
+  organicHalo: number
+}
+
+/** GET /forecast → */
+export interface ForecastResponse {
+  period: PeriodContext
+  horizonDays: number
+  sales: ForecastPoint[]
+  runway: RunwaySeries[]
+  scenario: AdScenarioBaseline
+}
+
+/* ───────────────────────────── Profit ───────────────────────────── */
+
+export interface WaterfallStep {
+  key:
+    | 'revenue'
+    | 'referral_fees'
+    | 'fba_fees'
+    | 'storage'
+    | 'ad_spend'
+    | 'refunds'
+    | 'cogs'
+    | 'contribution_margin'
+  label: string
+  value: number
+  kind: 'total' | 'decrease'
+}
+
+export interface ProfitAsinRow {
+  asin: string
+  parentAsin: string | null
+  title: string
+  units: number
+  revenue: number
+  referralFees: number
+  fbaFees: number
+  storage: number
+  adSpend: number
+  refunds: number
+  cogs: number
+  contributionMargin: number
+  marginPct: number
+  marginPctChange: number | null
+}
+
+/** GET /profit → */
+export interface ProfitResponse {
+  period: PeriodContext
+  waterfall: WaterfallStep[]
+  marginPct: MetricValue
+  rows: ProfitAsinRow[]
+}
+
+/* ───────────────────────────── New launches ───────────────────────────── */
+
+export interface Launch {
+  asin: string
+  title: string
+  marketplace: MarketplaceCode
+  launchDate: ISODate
+  daysSinceLaunch: number
+  cumulativeSales: number
+  cumulativeUnits: number
+  /** cumulativeSales ÷ benchmark at the same day */
+  vsBenchmark: number
+  stage: 'launch' | 'ramp' | 'established'
+}
+
+/** GET /launches → */
+export interface LaunchesResponse {
+  currency: Currency
+  launches: Launch[]
+}
+
+/** GET /launches/:asin/curve?marketplace → */
+export interface LaunchCurveResponse {
+  asin: string
+  currency: Currency
+  days: number[]
+  launch: Array<number | null>
+  benchmark: number[]
+  benchmarkSampleSize: number
+  milestones: Array<{ day: 30 | 60 | 90; launch: number | null; benchmark: number }>
+}
+
+/* ───────────────────────────── Alerts ───────────────────────────── */
+
+/** GET /alerts?…&severity&source&status&owner (comma lists) → */
+export type AlertsResponse = Paginated<AlertItem> & { unread: number }
+
+/** PATCH /alerts/:id */
+export interface AlertUpdateRequest {
+  status?: AlertStatus
+  owner?: string | null
+  read?: boolean
+  snoozedUntil?: ISODate | null
+}
+
+/** POST /alerts/bulk */
+export interface AlertBulkRequest extends AlertUpdateRequest {
+  ids: string[]
+}
+
+export interface AlertRule {
+  id: string
+  name: string
+  metric:
+    | 'tacos'
+    | 'acos'
+    | 'sales_change'
+    | 'days_of_cover'
+    | 'buy_box_pct'
+    | 'rating'
+    | 'spend_no_sales'
+  condition: 'above' | 'below' | 'drops_by' | 'rises_by'
+  threshold: number
+  marketplace: MarketplaceFilter
+  channel: 'slack' | 'clickup' | 'email'
+  severity: Severity
+  enabled: boolean
+  lastTriggeredAt: ISODateTime | null
+}
+
+/** GET /alerts/rules → AlertRule[]; PUT /alerts/rules/:id with AlertRule → AlertRule */
+export type AlertRulesResponse = AlertRule[]
+
+/* ───────────────────────────── Reviews (weekly / monthly) ───────────────────────────── */
+
+export type ReviewStatus = 'draft' | 'in_review' | 'approved'
+
+export interface Mover {
+  asin: string
+  title: string
+  sales: number
+  change: number
+  delta: number
+}
+
+export interface Comment {
+  id: string
+  author: string
+  body: string
+  createdAt: ISODateTime
+  resolved: boolean
+  replies: Array<{ id: string; author: string; body: string; createdAt: ISODateTime }>
+}
+
+export interface ReviewSection {
+  marketplace: MarketplaceCode
+  currency: Currency
+  status: ReviewStatus
+  /** Rich text (HTML) narrative; AI-drafted, then edited by the team */
+  narrativeHtml: string
+  kpis: {
+    sales: MetricValue
+    units: MetricValue
+    tacos: MetricValue
+    margin: MetricValue
+  }
+  gainers: Mover[]
+  losers: Mover[]
+  risks: Array<{ severity: Severity; text: string }>
+  comments: Comment[]
+  updatedAt: ISODateTime
+  updatedBy: string
+  approvedBy: string | null
+}
+
+export interface ReviewVersion {
+  id: string
+  label: string
+  author: string
+  createdAt: ISODateTime
+  marketplace: MarketplaceCode
+  summary: string
+}
+
+/** GET /reviews/:type (weekly|monthly) → */
+export interface ReviewDocument {
+  id: string
+  type: 'weekly' | 'monthly'
+  title: string
+  period: PeriodContext
+  sections: ReviewSection[]
+  versions: ReviewVersion[]
+  recipients: string[]
+}
+
+/** PATCH /reviews/:type/:marketplace */
+export interface ReviewSectionUpdate {
+  narrativeHtml?: string
+  status?: ReviewStatus
+}
+
+/* ───────────────────────────── Ask the Data ───────────────────────────── */
+
+/** POST /ask */
+export interface AskRequest extends Omit<ListQuery, 'page' | 'pageSize' | 'sort'> {
+  question: string
+}
+
+export type AskVisualization =
+  | {
+      type: 'line' | 'bar'
+      xLabel: string
+      yFormat: 'money' | 'percent' | 'number'
+      categories: string[]
+      series: Array<{ name: string; data: number[] }>
+    }
+  | {
+      type: 'table'
+      columns: Array<{
+        key: string
+        label: string
+        format: 'money' | 'percent' | 'number' | 'text'
+      }>
+      rows: Array<Record<string, string | number>>
+    }
+
+export interface AskResponse {
+  id: string
+  question: string
+  answer: string
+  currency: Currency
+  visualization: AskVisualization | null
+  query: string
+  suggestions: string[]
+}
+
+/** GET /ask/suggestions → */
+export type AskSuggestionsResponse = string[]
+
+/* ───────────────────────────── Team workspace ───────────────────────────── */
+
+export type TaskStatus = 'todo' | 'in_progress' | 'done'
+
+export interface WorkspaceTask {
+  id: string
+  title: string
+  status: TaskStatus
+  assignee: string
+  marketplace: MarketplaceCode | null
+  dueDate: ISODate
+  priority: 'urgent' | 'high' | 'normal' | 'low'
+  tags: string[]
+  clickupUrl: string
+  order: number
+}
+
+export interface ActivityItem {
+  id: string
+  actor: string
+  action: string
+  target: string
+  createdAt: ISODateTime
+  icon: string
+}
+
+export interface MarketplaceNote {
+  marketplace: MarketplaceCode
+  body: string
+  updatedAt: ISODateTime
+  updatedBy: string
+}
+
+/** GET /workspace → */
+export interface WorkspaceResponse {
+  tasks: WorkspaceTask[]
+  activity: ActivityItem[]
+  notes: MarketplaceNote[]
+  members: TeamMember[]
+}
+
+/** PATCH /workspace/tasks/:id */
+export interface TaskUpdateRequest {
+  status?: TaskStatus
+  order?: number
+  assignee?: string
+}
+
+/* ───────────────────────────── Settings ───────────────────────────── */
+
+export interface TeamMember {
+  id: string
+  name: string
+  email: string
+  role: Role
+  status: 'active' | 'invited' | 'disabled'
+  clients: string[]
+  lastActiveAt: ISODateTime | null
+}
+
+export type ConnectionStatus = 'connected' | 'error' | 'not_connected'
+
+export interface DataConnection {
+  id: 'amazon_sp_api' | 'amazon_ads' | 'clickup' | 'google_sheets'
+  name: string
+  description: string
+  status: ConnectionStatus
+  lastSyncAt: ISODateTime | null
+  detail: string | null
+  accounts: string[]
+}
+
+export interface MonthlyGoal {
+  marketplace: MarketplaceCode
+  month: string
+  salesTarget: number
+  marginTarget: number
+  tacosCeiling: number
+  currency: Currency
+}
+
+export interface NotificationPrefs {
+  channels: { email: boolean; slack: boolean; clickup: boolean }
+  digest: 'none' | 'daily' | 'weekly'
+  events: Record<
+    'critical_alerts' | 'review_ready' | 'review_approved' | 'sync_errors' | 'mentions',
+    boolean
+  >
+}
+
+export interface UserProfile {
+  name: string
+  email: string
+  timezone: string
+  avatarUrl: string | null
+  defaultMarketplace: MarketplaceFilter
+}
+
+/** GET /team/members → people work can be assigned to (alerts, tasks) */
+export type TeamMembersResponse = TeamMember[]
+
+/** GET /settings → */
+export interface SettingsResponse {
+  profile: UserProfile
+  users: TeamMember[]
+  clients: Client[]
+  connections: DataConnection[]
+  goals: MonthlyGoal[]
+  notifications: NotificationPrefs
+}
+
+/** POST /settings/users/invite */
+export interface InviteUserRequest {
+  email: string
+  role: Role
+  clients: string[]
+}
+
+/** POST /settings/clients */
+export interface CreateClientRequest {
+  name: string
+  marketplaces: MarketplaceCode[]
+  timezone: string
+}
+
+/** PUT /settings/goals */
+export type UpdateGoalsRequest = MonthlyGoal[]
