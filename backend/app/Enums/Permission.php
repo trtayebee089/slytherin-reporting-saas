@@ -1,0 +1,36 @@
+<?php
+
+namespace App\Enums;
+
+/**
+ * Permissions. The first block mirrors frontend/app/config/permissions.ts one to one, so the
+ * UI and the API agree on what each role can see. The second block is server-only: actions the
+ * UI exposes without a dedicated permission, which still must not be open to every role.
+ */
+enum Permission: string
+{
+    case OverviewView = 'overview.view';
+    case ReviewsView = 'reviews.view';
+    case ReviewsEdit = 'reviews.edit';
+    case ReviewsApprove = 'reviews.approve';
+    case SalesView = 'sales.view';
+    case AdvertisingView = 'advertising.view';
+    case ProductsView = 'products.view';
+    case LaunchesView = 'launches.view';
+    case OperationsView = 'operations.view';
+    case ForecastView = 'forecast.view';
+    case ProfitView = 'profit.view';
+    case AlertsView = 'alerts.view';
+    case AlertsManage = 'alerts.manage';
+    case AskView = 'ask.view';
+    case WorkspaceView = 'workspace.view';
+    case SettingsView = 'settings.view';
+    case SettingsUsers = 'settings.users';
+    case SettingsClients = 'settings.clients';
+    case SettingsConnections = 'settings.connections';
+    case SettingsGoals = 'settings.goals';
+
+    // Server-only
+    case ProductsNotes = 'products.notes';
+    case TeamView = 'team.view';
+}

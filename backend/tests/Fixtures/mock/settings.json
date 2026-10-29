@@ -1,0 +1,157 @@
+{
+ "profile": {
+  "name": "Demo User",
+  "email": "demo@company.com",
+  "timezone": "Asia/Dhaka",
+  "avatarUrl": null,
+  "defaultMarketplace": "ALL"
+ },
+ "users": [
+  {
+   "id": "u_1",
+   "name": "Demo User",
+   "email": "demo@company.com",
+   "role": "admin",
+   "status": "active",
+   "clients": [
+    "wavesrx",
+    "northwind",
+    "kestrel"
+   ],
+   "lastActiveAt": "2026-10-25T12:30:00Z"
+  },
+  {
+   "id": "u_2",
+   "name": "Ayesha Rahman",
+   "email": "ayesha@company.com",
+   "role": "team_lead",
+   "status": "active",
+   "clients": [
+    "wavesrx",
+    "northwind"
+   ],
+   "lastActiveAt": "2026-10-25T11:02:00Z"
+  },
+  {
+   "id": "u_3",
+   "name": "Tanvir Hasan",
+   "email": "tanvir@company.com",
+   "role": "analyst",
+   "status": "active",
+   "clients": [
+    "wavesrx"
+   ],
+   "lastActiveAt": "2026-10-25T09:45:00Z"
+  }
+ ],
+ "clients": [
+  {
+   "id": "wavesrx",
+   "name": "Waves RX",
+   "marketplaces": [
+    "US",
+    "UK",
+    "CA"
+   ],
+   "timezone": "America/New_York"
+  },
+  {
+   "id": "northwind",
+   "name": "Northwind Home",
+   "marketplaces": [
+    "US",
+    "CA"
+   ],
+   "timezone": "America/Toronto"
+  },
+  {
+   "id": "kestrel",
+   "name": "Kestrel Outdoors",
+   "marketplaces": [
+    "US",
+    "UK"
+   ],
+   "timezone": "Europe/London"
+  }
+ ],
+ "connections": [
+  {
+   "id": "amazon_sp_api",
+   "name": "Amazon SP-API",
+   "description": "Orders, inventory, fees and catalog data",
+   "status": "connected",
+   "lastSyncAt": "2026-10-25T23:10:00Z",
+   "detail": null,
+   "accounts": [
+    "Waves RX NA",
+    "Waves RX EU",
+    "Waves RX AU"
+   ]
+  },
+  {
+   "id": "amazon_ads",
+   "name": "Amazon Ads",
+   "description": "Sponsored Products, Brands and Display reports",
+   "status": "error",
+   "lastSyncAt": "2026-10-24T22:45:00Z",
+   "detail": "CA profile token expired. Reconnect to resume syncing.",
+   "accounts": [
+    "US",
+    "UK",
+    "CA"
+   ]
+  },
+  {
+   "id": "clickup",
+   "name": "ClickUp",
+   "description": "Review tasks and team workflow",
+   "status": "connected",
+   "lastSyncAt": "2026-10-25T12:00:00Z",
+   "detail": null,
+   "accounts": [
+    "Agency workspace"
+   ]
+  }
+ ],
+ "goals": [
+  {
+   "marketplace": "US",
+   "month": "2026-10",
+   "salesTarget": 784700,
+   "marginTarget": 0.22,
+   "tacosCeiling": 0.165,
+   "currency": "USD"
+  },
+  {
+   "marketplace": "US",
+   "month": "2026-11",
+   "salesTarget": 925300,
+   "marginTarget": 0.22,
+   "tacosCeiling": 0.165,
+   "currency": "USD"
+  },
+  {
+   "marketplace": "US",
+   "month": "2026-12",
+   "salesTarget": 1010700,
+   "marginTarget": 0.22,
+   "tacosCeiling": 0.165,
+   "currency": "USD"
+  }
+ ],
+ "notifications": {
+  "channels": {
+   "email": true,
+   "slack": true,
+   "clickup": false
+  },
+  "digest": "daily",
+  "events": {
+   "critical_alerts": true,
+   "review_ready": true,
+   "review_approved": false,
+   "sync_errors": true,
+   "mentions": true
+  }
+ }
+}

@@ -1,0 +1,90 @@
+{
+ "period": {
+  "current": {
+   "from": "2026-10-08",
+   "to": "2026-10-21"
+  },
+  "comparison": {
+   "from": "2026-09-24",
+   "to": "2026-10-07"
+  },
+  "compare": "previous",
+  "currency": "USD",
+  "marketplace": "ALL"
+ },
+ "waterfall": [
+  {
+   "key": "revenue",
+   "label": "Revenue",
+   "value": 602229.08,
+   "kind": "total"
+  },
+  {
+   "key": "referral_fees",
+   "label": "Referral fees",
+   "value": 90334.36,
+   "kind": "decrease"
+  },
+  {
+   "key": "fba_fees",
+   "label": "FBA fees",
+   "value": 116359.19,
+   "kind": "decrease"
+  }
+ ],
+ "marginPct": {
+  "value": 0.2107,
+  "previous": 0.2053,
+  "change": 0.0264
+ },
+ "rows": [
+  {
+   "asin": "B06HCPPAFW",
+   "parentAsin": "B08848KA5S",
+   "title": "Waves RX Deep Pour Epoxy Resin, 1.5 Gallon",
+   "units": 551,
+   "revenue": 60572.79,
+   "referralFees": 9085.92,
+   "fbaFees": 5943.66,
+   "storage": 1887.97,
+   "adSpend": 6349.35,
+   "refunds": 1763.84,
+   "cogs": 17442.52,
+   "contributionMargin": 18099.54,
+   "marginPct": 0.2988,
+   "marginPctChange": 0.0104
+  },
+  {
+   "asin": "B0WL3RNBAF",
+   "parentAsin": "B0993MBNAA",
+   "title": "Waves RX Crystal Clear Epoxy Resin Kit, 1 Gallon",
+   "units": 624,
+   "revenue": 43659.49,
+   "referralFees": 6548.92,
+   "fbaFees": 4771.73,
+   "storage": 1285.22,
+   "adSpend": 5093.15,
+   "refunds": 883.3,
+   "cogs": 12744.61,
+   "contributionMargin": 12332.56,
+   "marginPct": 0.2825,
+   "marginPctChange": -0.0013
+  },
+  {
+   "asin": "B0KUYWPCE6",
+   "parentAsin": "B08848KA5S",
+   "title": "Waves RX Deep Pour Epoxy Resin, 3 Gallon",
+   "units": 219,
+   "revenue": 37452.33,
+   "referralFees": 5617.85,
+   "fbaFees": 3106.14,
+   "storage": 1094.85,
+   "adSpend": 3932.17,
+   "refunds": 590.93,
+   "cogs": 10040.33,
+   "contributionMargin": 13070.06,
+   "marginPct": 0.349,
+   "marginPctChange": 0.0227
+  }
+ ]
+}

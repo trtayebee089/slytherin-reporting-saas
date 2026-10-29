@@ -1,0 +1,55 @@
+{
+ "id": "ask_1dwj4zb",
+ "question": "What were my top 5 products by sales?",
+ "currency": "USD",
+ "suggestions": [
+  "How did TACoS trend by marketplace?",
+  "Show daily sales for this period",
+  "Which campaigns wasted the most spend?"
+ ],
+ "answer": "Your top product was Deep Pour Epoxy 1.5 Gallon with $60.6K in sales. The top 5 together made $195.5K.",
+ "visualization": {
+  "type": "table",
+  "columns": [
+   {
+    "key": "title",
+    "label": "Product",
+    "format": "text"
+   },
+   {
+    "key": "asin",
+    "label": "ASIN",
+    "format": "text"
+   },
+   {
+    "key": "sales",
+    "label": "Sales",
+    "format": "money"
+   }
+  ],
+  "rows": [
+   {
+    "asin": "B06HCPPAFW",
+    "title": "Deep Pour Epoxy 1.5 Gallon",
+    "sales": 60572.79,
+    "units": 551,
+    "tacos": 0.1048
+   },
+   {
+    "asin": "B0WL3RNBAF",
+    "title": "Clear Epoxy Kit 1 Gallon",
+    "sales": 43659.49,
+    "units": 624,
+    "tacos": 0.1167
+   },
+   {
+    "asin": "B0KUYWPCE6",
+    "title": "Deep Pour Epoxy 3 Gallon",
+    "sales": 37452.33,
+    "units": 219,
+    "tacos": 0.105
+   }
+  ]
+ },
+ "query": "SELECT asin, title, SUM(sales) AS sales, SUM(units) AS units, SUM(ad_spend)/SUM(sales) AS tacos\nFROM daily_asin_metrics\nWHERE client = 'wavesrx' AND date BETWEEN '2026-10-08' AND '2026-10-21'\nGROUP BY asin, title\nORDER BY sales DESC\nLIMIT 5;"
+}

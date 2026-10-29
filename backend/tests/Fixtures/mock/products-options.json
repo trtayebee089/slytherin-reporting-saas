@@ -1,0 +1,23 @@
+[
+ {
+  "asin": "B0993MBNAA",
+  "parentAsin": null,
+  "title": "Waves RX Crystal Clear Epoxy Resin Kit",
+  "sku": null,
+  "isParent": true
+ },
+ {
+  "asin": "B0Q3P79463",
+  "parentAsin": "B0993MBNAA",
+  "title": "Waves RX Crystal Clear Epoxy Resin Kit, 16 oz",
+  "sku": "WA-CLEA-01",
+  "isParent": false
+ },
+ {
+  "asin": "B0AB4YR65X",
+  "parentAsin": "B0993MBNAA",
+  "title": "Waves RX Crystal Clear Epoxy Resin Kit, 32 oz",
+  "sku": "WA-CLEA-02",
+  "isParent": false
+ }
+]

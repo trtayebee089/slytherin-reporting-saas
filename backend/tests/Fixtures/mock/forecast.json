@@ -1,0 +1,110 @@
+{
+ "period": {
+  "current": {
+   "from": "2026-10-08",
+   "to": "2026-10-21"
+  },
+  "comparison": {
+   "from": "2026-09-24",
+   "to": "2026-10-07"
+  },
+  "compare": "previous",
+  "currency": "USD",
+  "marketplace": "ALL"
+ },
+ "horizonDays": 90,
+ "sales": [
+  {
+   "date": "2026-07-28",
+   "actual": 37712.28,
+   "forecast": null,
+   "lower": null,
+   "upper": null
+  },
+  {
+   "date": "2026-07-29",
+   "actual": 36039.91,
+   "forecast": null,
+   "lower": null,
+   "upper": null
+  },
+  {
+   "date": "2026-07-30",
+   "actual": 36951.6,
+   "forecast": null,
+   "lower": null,
+   "upper": null
+  }
+ ],
+ "runway": [
+  {
+   "asin": "B0GKEWUL92",
+   "title": "Construction Adhesive 10 oz Cartridge",
+   "marketplace": "AU",
+   "stockoutDate": "2026-10-26",
+   "points": [
+    {
+     "date": "2026-10-26",
+     "units": 0
+    },
+    {
+     "date": "2026-10-27",
+     "units": 0
+    },
+    {
+     "date": "2026-10-28",
+     "units": 0
+    }
+   ]
+  },
+  {
+   "asin": "B0Q3P79463",
+   "title": "Clear Epoxy Kit 16 oz",
+   "marketplace": "UK",
+   "stockoutDate": "2026-11-01",
+   "points": [
+    {
+     "date": "2026-10-26",
+     "units": 81
+    },
+    {
+     "date": "2026-10-27",
+     "units": 67
+    },
+    {
+     "date": "2026-10-28",
+     "units": 52
+    }
+   ]
+  },
+  {
+   "asin": "B0WL3RNBAF",
+   "title": "Clear Epoxy Kit 1 Gallon",
+   "marketplace": "US",
+   "stockoutDate": "2026-11-05",
+   "points": [
+    {
+     "date": "2026-10-26",
+     "units": 314
+    },
+    {
+     "date": "2026-10-27",
+     "units": 286
+    },
+    {
+     "date": "2026-10-28",
+     "units": 258
+    }
+   ]
+  }
+ ],
+ "scenario": {
+  "sales": 1554169.2,
+  "adSales": 713407.3,
+  "organicSales": 840761.9,
+  "adSpend": 181741.27,
+  "tacos": 0.1169,
+  "adSalesElasticity": 0.58,
+  "organicHalo": 0.22
+ }
+}

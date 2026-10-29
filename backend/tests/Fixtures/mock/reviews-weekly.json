@@ -1,0 +1,370 @@
+{
+ "id": "rev_weekly_wavesrx_2026-10-08",
+ "type": "weekly",
+ "title": "Weekly business review · Waves RX",
+ "period": {
+  "current": {
+   "from": "2026-10-08",
+   "to": "2026-10-21"
+  },
+  "comparison": {
+   "from": "2026-09-24",
+   "to": "2026-10-07"
+  },
+  "compare": "previous",
+  "currency": "USD",
+  "marketplace": "ALL"
+ },
+ "sections": [
+  {
+   "marketplace": "US",
+   "currency": "USD",
+   "status": "approved",
+   "narrativeHtml": "<p><strong>Sales were $378.4K, down 7.3%</strong> versus the comparison period on 13,683 units. Growth was led by <strong>Glue Gun Cordless</strong> (+$1,314). The biggest drag was <strong>Deep Pour Epoxy 3 Gallon</strong> (-$9,618).</p><p>TACoS finished at <strong>11.4%</strong> (inside the 16.5% ceiling), down from 11.9%. Ad sales made up 44.8% of revenue and contribution margin was 22.1%.</p><p>Watch items: Clear Epoxy Kit 1 Gallon runs out in 11 days (US).</p>",
+   "kpis": {
+    "sales": {
+     "value": 378360,
+     "previous": 408324.97,
+     "change": -0.0734
+    },
+    "units": {
+     "value": 13683,
+     "previous": 14660,
+     "change": -0.0666
+    },
+    "tacos": {
+     "value": 0.1144,
+     "previous": 0.1191,
+     "change": -0.0396
+    },
+    "margin": {
+     "value": 0.2211,
+     "previous": 0.2153,
+     "change": 0.0268
+    }
+   },
+   "gainers": [
+    {
+     "asin": "B09HVLRTW6",
+     "title": "Glue Gun Cordless",
+     "sales": 6606.03,
+     "change": 0.2484,
+     "delta": 1314.35
+    },
+    {
+     "asin": "B08NBD29K9",
+     "title": "Pigment Powder 24 Colors",
+     "sales": 9009.91,
+     "change": 0.1539,
+     "delta": 1201.93
+    },
+    {
+     "asin": "B0F7E2Y1M9",
+     "title": "Mixing Tools Butane Torch",
+     "sales": 8462.42,
+     "change": 0.1057,
+     "delta": 809.06
+    }
+   ],
+   "losers": [
+    {
+     "asin": "B0KUYWPCE6",
+     "title": "Deep Pour Epoxy 3 Gallon",
+     "sales": 37452.33,
+     "change": -0.2043,
+     "delta": -9618.44
+    },
+    {
+     "asin": "B0AB4YR65X",
+     "title": "Clear Epoxy Kit 32 oz",
+     "sales": 24418.42,
+     "change": -0.2095,
+     "delta": -6469.96
+    },
+    {
+     "asin": "B0WL3RNBAF",
+     "title": "Clear Epoxy Kit 1 Gallon",
+     "sales": 25029.91,
+     "change": -0.1577,
+     "delta": -4687.56
+    }
+   ],
+   "risks": [
+    {
+     "severity": "high",
+     "text": "Clear Epoxy Kit 1 Gallon runs out in 11 days (US)"
+    }
+   ],
+   "comments": [
+    {
+     "id": "cm_US_0",
+     "author": "Ayesha Rahman",
+     "body": "Can we add the coupon impact here? The client asked about it last week.",
+     "createdAt": "2026-10-25T10:00:00.000Z",
+     "resolved": false,
+     "replies": [
+      {
+       "id": "cm_US_0_r",
+       "author": "Demo User",
+       "body": "Good call, updating now.",
+       "createdAt": "2026-10-25T11:00:00.000Z"
+      }
+     ]
+    }
+   ],
+   "updatedAt": "2026-10-24T05:00:00.000Z",
+   "updatedBy": "AI draft",
+   "approvedBy": "Ayesha Rahman"
+  },
+  {
+   "marketplace": "UK",
+   "currency": "GBP",
+   "status": "draft",
+   "narrativeHtml": "<p><strong>Sales were £95.4K, up 6.0%</strong> versus the comparison period on 4,358 units. Growth was led by <strong>Clear Epoxy Kit 16 oz</strong> (+£1,599). The biggest drag was <strong>Glue Gun Mini 20W</strong> (-£217).</p><p>TACoS finished at <strong>11.6%</strong> (inside the 16.5% ceiling), down from 11.7%. Ad sales made up 45.2% of revenue and contribution margin was 20.3%.</p><p>Watch items: Clear Epoxy Kit 16 oz runs out in 6 days (UK); UK sales down 9% week over week.</p>",
+   "kpis": {
+    "sales": {
+     "value": 95400.48,
+     "previous": 89968.19,
+     "change": 0.0604
+    },
+    "units": {
+     "value": 4358,
+     "previous": 4250,
+     "change": 0.0254
+    },
+    "tacos": {
+     "value": 0.1157,
+     "previous": 0.1165,
+     "change": -0.0067
+    },
+    "margin": {
+     "value": 0.2033,
+     "previous": 0.1945,
+     "change": 0.0452
+    }
+   },
+   "gainers": [
+    {
+     "asin": "B0Q3P79463",
+     "title": "Clear Epoxy Kit 16 oz",
+     "sales": 5162.82,
+     "change": 0.4487,
+     "delta": 1599.14
+    },
+    {
+     "asin": "B0TZXSRQQZ",
+     "title": "Resin Molds Tray Set",
+     "sales": 4392.88,
+     "change": 0.2692,
+     "delta": 931.71
+    },
+    {
+     "asin": "B08TXDFK0C",
+     "title": "Clear Epoxy Kit 2 Gallon",
+     "sales": 5750.57,
+     "change": 0.1825,
+     "delta": 887.4
+    }
+   ],
+   "losers": [
+    {
+     "asin": "B0U96R72DQ",
+     "title": "Glue Gun Mini 20W",
+     "sales": 2420.59,
+     "change": -0.0824,
+     "delta": -217.28
+    },
+    {
+     "asin": "B0JXJFSSJH",
+     "title": "Glue Gun Glue Sticks 100-Pack",
+     "sales": 2109.42,
+     "change": -0.0828,
+     "delta": -190.55
+    },
+    {
+     "asin": "B0PMUV9E90",
+     "title": "Marine Epoxy 1 Quart",
+     "sales": 2036.32,
+     "change": -0.0676,
+     "delta": -147.74
+    }
+   ],
+   "risks": [
+    {
+     "severity": "high",
+     "text": "Clear Epoxy Kit 16 oz runs out in 6 days (UK)"
+    },
+    {
+     "severity": "medium",
+     "text": "UK sales down 9% week over week"
+    },
+    {
+     "severity": "low",
+     "text": "New 2★ review on Silicone Resin Mold Kit"
+    }
+   ],
+   "comments": [
+    {
+     "id": "cm_UK_0",
+     "author": "Rafiq Ahmed",
+     "body": "Can we add the coupon impact here? The client asked about it last week.",
+     "createdAt": "2026-10-25T10:00:00.000Z",
+     "resolved": false,
+     "replies": [
+      {
+       "id": "cm_UK_0_r",
+       "author": "Demo User",
+       "body": "Good call, updating now.",
+       "createdAt": "2026-10-25T11:00:00.000Z"
+      }
+     ]
+    },
+    {
+     "id": "cm_UK_1",
+     "author": "Nusrat Jahan",
+     "body": "Add the inbound ETA for the restock so they know when it recovers.",
+     "createdAt": "2026-10-25T08:00:00.000Z",
+     "resolved": true,
+     "replies": []
+    }
+   ],
+   "updatedAt": "2026-10-24T13:00:00.000Z",
+   "updatedBy": "AI draft",
+   "approvedBy": null
+  },
+  {
+   "marketplace": "CA",
+   "currency": "CAD",
+   "status": "draft",
+   "narrativeHtml": "<p><strong>Sales were CA$92.4K, up 1.0%</strong> versus the comparison period on 2,792 units. Growth was led by <strong>Glue Gun Cordless</strong> (+CA$573). The biggest drag was <strong>Marine Epoxy 1 Gallon</strong> (-CA$897).</p><p>TACoS finished at <strong>11.9%</strong> (inside the 16.5% ceiling), up from 11.7%. Ad sales made up 46.4% of revenue and contribution margin was 18.9%.</p><p>Watch items: TACoS 37.4% on Construction Adhesive 10 oz Cartridge (CA); On-time delivery rate 88.4% in CA (target 90%).</p>",
+   "kpis": {
+    "sales": {
+     "value": 92367.82,
+     "previous": 91453.76,
+     "change": 0.01
+    },
+    "units": {
+     "value": 2792,
+     "previous": 2835,
+     "change": -0.0152
+    },
+    "tacos": {
+     "value": 0.1189,
+     "previous": 0.1168,
+     "change": 0.0179
+    },
+    "margin": {
+     "value": 0.1895,
+     "previous": 0.1871,
+     "change": 0.0129
+    }
+   },
+   "gainers": [
+    {
+     "asin": "B09HVLRTW6",
+     "title": "Glue Gun Cordless",
+     "sales": 2231.28,
+     "change": 0.3458,
+     "delta": 573.33
+    },
+    {
+     "asin": "B0RJ3K9BN7",
+     "title": "Pigment Powder Metallic 12 Colors",
+     "sales": 2714.5,
+     "change": 0.2512,
+     "delta": 544.96
+    },
+    {
+     "asin": "B0JXJFSSJH",
+     "title": "Glue Gun Glue Sticks 100-Pack",
+     "sales": 2875.73,
+     "change": 0.2117,
+     "delta": 502.44
+    }
+   ],
+   "losers": [
+    {
+     "asin": "B09UT08EB6",
+     "title": "Marine Epoxy 1 Gallon",
+     "sales": 3955.74,
+     "change": -0.1849,
+     "delta": -897.06
+    },
+    {
+     "asin": "B0WL3RNBAF",
+     "title": "Clear Epoxy Kit 1 Gallon",
+     "sales": 10231.62,
+     "change": -0.046,
+     "delta": -493.15
+    },
+    {
+     "asin": "B0D2ZU5DXR",
+     "title": "UV Resin 100 g + UV Lamp",
+     "sales": 3021.2,
+     "change": -0.0859,
+     "delta": -284.03
+    }
+   ],
+   "risks": [
+    {
+     "severity": "high",
+     "text": "TACoS 37.4% on Construction Adhesive 10 oz Cartridge (CA)"
+    },
+    {
+     "severity": "high",
+     "text": "On-time delivery rate 88.4% in CA (target 90%)"
+    }
+   ],
+   "comments": [
+    {
+     "id": "cm_CA_0",
+     "author": "Tanvir Hasan",
+     "body": "Please double-check the units number against Seller Central.",
+     "createdAt": "2026-10-25T10:00:00.000Z",
+     "resolved": false,
+     "replies": [
+      {
+       "id": "cm_CA_0_r",
+       "author": "Demo User",
+       "body": "Good call, updating now.",
+       "createdAt": "2026-10-25T11:00:00.000Z"
+      }
+     ]
+    }
+   ],
+   "updatedAt": "2026-10-25T03:00:00.000Z",
+   "updatedBy": "AI draft",
+   "approvedBy": null
+  }
+ ],
+ "versions": [
+  {
+   "id": "v4",
+   "label": "v4",
+   "author": "Ayesha Rahman",
+   "createdAt": "2026-10-25T09:40:00Z",
+   "marketplace": "US",
+   "summary": "Tightened the TACoS paragraph"
+  },
+  {
+   "id": "v3",
+   "label": "v3",
+   "author": "Tanvir Hasan",
+   "createdAt": "2026-10-24T15:05:00Z",
+   "marketplace": "UK",
+   "summary": "Added restock ETA for the hero kit"
+  },
+  {
+   "id": "v2",
+   "label": "v2",
+   "author": "Nusrat Jahan",
+   "createdAt": "2026-10-24T11:22:00Z",
+   "marketplace": "CA",
+   "summary": "Reworded ad spend explanation"
+  }
+ ],
+ "recipients": [
+  "ops@wavesrx.example",
+  "founder@wavesrx.example"
+ ]
+}

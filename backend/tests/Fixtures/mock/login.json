@@ -1,0 +1,20 @@
+{
+ "token": "mock-token",
+ "expiresIn": 604800,
+ "user": {
+  "id": "u_1",
+  "name": "Demo User",
+  "email": "demo@company.com",
+  "role": "admin",
+  "avatarUrl": null,
+  "clients": [
+   "wavesrx",
+   "northwind",
+   "kestrel"
+  ],
+  "preferences": {
+   "timezone": "Asia/Dhaka",
+   "defaultMarketplace": "ALL"
+  }
+ }
+}

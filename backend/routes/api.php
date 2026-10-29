@@ -1,0 +1,98 @@
+<?php
+
+use App\Http\Controllers\Api\AdvertisingController;
+use App\Http\Controllers\Api\AlertController;
+use App\Http\Controllers\Api\AnalyticsController;
+use App\Http\Controllers\Api\AskController;
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\MetaController;
+use App\Http\Controllers\Api\PasswordResetController;
+use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\ReviewController;
+use App\Http\Controllers\Api\SettingsController;
+use App\Http\Controllers\Api\WorkspaceController;
+use Illuminate\Support\Facades\Route;
+
+/*
+| ZONALYTICS API. Paths match frontend/app/types/api.ts and are served under /api
+| (NUXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8001/api).
+|
+| Every route except login and password reset needs a valid Sanctum bearer token and an active
+| account. Role permissions are checked per route ("permission:…"); client (tenant) access is
+| checked by the form requests, which resolve ?client=… against the user's clients.
+*/
+
+// ── Auth (public) ──
+Route::post('auth/login', [AuthController::class, 'login']);
+Route::middleware('throttle:password-reset')->group(function () {
+    Route::post('auth/forgot-password', [PasswordResetController::class, 'forgot']);
+    Route::post('auth/reset-password', [PasswordResetController::class, 'reset']);
+});
+
+Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function () {
+    // ── Auth & bootstrap ──
+    Route::get('auth/me', [AuthController::class, 'me']);
+    Route::post('auth/logout', [AuthController::class, 'logout']);
+    Route::get('meta', [MetaController::class, 'meta']);
+    Route::get('products/options', [MetaController::class, 'productOptions']);
+    Route::get('team/members', [MetaController::class, 'teamMembers']);
+
+    // ── Analytics ──
+    Route::get('overview', [AnalyticsController::class, 'overview'])->middleware('permission:overview.view');
+    Route::get('sales', [AnalyticsController::class, 'sales'])->middleware('permission:sales.view');
+    Route::get('sales/asins', [AnalyticsController::class, 'salesAsins'])->middleware('permission:sales.view');
+    Route::get('advertising', [AdvertisingController::class, 'index'])->middleware('permission:advertising.view');
+    Route::get('advertising/{level}', [AdvertisingController::class, 'table'])
+        ->whereIn('level', ['campaigns', 'ad-groups', 'targets', 'search-terms'])
+        ->middleware('permission:advertising.view');
+    Route::get('products', [ProductController::class, 'index'])->middleware('permission:products.view');
+    Route::get('products/{asin}', [ProductController::class, 'show'])
+        ->where('asin', '[A-Za-z0-9]{10}')
+        ->middleware('permission:products.view');
+    Route::post('products/{asin}/notes', [ProductController::class, 'storeNote'])
+        ->where('asin', '[A-Za-z0-9]{10}')
+        ->middleware('permission:products.notes');
+    Route::get('inventory', [AnalyticsController::class, 'inventory'])->middleware('permission:operations.view');
+    Route::get('forecast', [AnalyticsController::class, 'forecast'])->middleware('permission:forecast.view');
+    Route::get('profit', [AnalyticsController::class, 'profit'])->middleware('permission:profit.view');
+    Route::get('launches', [AnalyticsController::class, 'launches'])->middleware('permission:launches.view');
+    Route::get('launches/{asin}/curve', [AnalyticsController::class, 'launchCurve'])
+        ->where('asin', '[A-Za-z0-9]{10}')
+        ->middleware('permission:launches.view');
+
+    // ── Alerts ──
+    Route::get('alerts/rules', [AlertController::class, 'rules'])->middleware('permission:alerts.view');
+    Route::put('alerts/rules/{id}', [AlertController::class, 'saveRule'])->middleware('permission:alerts.manage');
+    Route::post('alerts/bulk', [AlertController::class, 'bulk'])->middleware('permission:alerts.manage');
+    Route::get('alerts', [AlertController::class, 'index'])->middleware('permission:alerts.view');
+    Route::patch('alerts/{id}', [AlertController::class, 'update'])->whereNumber('id')->middleware('permission:alerts.manage');
+
+    // ── Reviews & Ask the Data ──
+    Route::get('reviews/{type}', [ReviewController::class, 'show'])
+        ->whereIn('type', ['weekly', 'monthly'])
+        ->middleware('permission:reviews.view');
+    // Edit vs approve is decided per change inside ReviewService
+    Route::patch('reviews/{type}/{marketplace}', [ReviewController::class, 'update'])
+        ->whereIn('type', ['weekly', 'monthly'])
+        ->where('marketplace', '[A-Za-z]{2}')
+        ->middleware('permission:reviews.edit|reviews.approve');
+    Route::post('ask', [AskController::class, 'ask'])->middleware(['permission:ask.view', 'throttle:ask']);
+    Route::get('ask/suggestions', [AskController::class, 'suggestions'])->middleware('permission:ask.view');
+
+    // ── Team workspace ──
+    Route::middleware('permission:workspace.view')->group(function () {
+        Route::get('workspace', [WorkspaceController::class, 'index']);
+        Route::patch('workspace/tasks/{id}', [WorkspaceController::class, 'updateTask'])->whereNumber('id');
+        Route::put('workspace/notes/{marketplace}', [WorkspaceController::class, 'saveNote'])->where('marketplace', '[A-Za-z]{2}');
+    });
+
+    // ── Settings ──
+    Route::put('settings/profile', [SettingsController::class, 'profile']);
+    Route::put('settings/notifications', [SettingsController::class, 'notifications']);
+    Route::get('settings', [SettingsController::class, 'index'])->middleware('permission:settings.view');
+    Route::post('settings/users/invite', [SettingsController::class, 'invite'])->middleware('permission:settings.users');
+    Route::patch('settings/users/{id}', [SettingsController::class, 'updateUser'])->whereNumber('id')->middleware('permission:settings.users');
+    Route::post('settings/clients', [SettingsController::class, 'createClient'])->middleware('permission:settings.clients');
+    Route::post('settings/connections/{id}/reconnect', [SettingsController::class, 'reconnect'])->middleware('permission:settings.connections');
+    Route::put('settings/goals', [SettingsController::class, 'goals'])->middleware('permission:settings.goals');
+});

@@ -1,0 +1,53 @@
+{
+ "clients": [
+  {
+   "id": "wavesrx",
+   "name": "Waves RX",
+   "marketplaces": [
+    "US",
+    "UK",
+    "CA"
+   ],
+   "timezone": "America/New_York"
+  },
+  {
+   "id": "northwind",
+   "name": "Northwind Home",
+   "marketplaces": [
+    "US",
+    "CA"
+   ],
+   "timezone": "America/Toronto"
+  },
+  {
+   "id": "kestrel",
+   "name": "Kestrel Outdoors",
+   "marketplaces": [
+    "US",
+    "UK"
+   ],
+   "timezone": "Europe/London"
+  }
+ ],
+ "freshness": [
+  {
+   "marketplace": "US",
+   "dataThrough": "2026-10-25",
+   "lastSyncAt": "2026-10-26T03:15:00Z",
+   "status": "fresh"
+  },
+  {
+   "marketplace": "UK",
+   "dataThrough": "2026-10-25",
+   "lastSyncAt": "2026-10-26T03:15:00Z",
+   "status": "fresh"
+  },
+  {
+   "marketplace": "CA",
+   "dataThrough": "2026-10-24",
+   "lastSyncAt": "2026-10-26T07:15:00Z",
+   "status": "stale"
+  }
+ ],
+ "dataThrough": "2026-10-24"
+}
