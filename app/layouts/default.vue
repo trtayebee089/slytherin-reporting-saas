@@ -1,12 +1,26 @@
 <script setup lang="ts">
+import { APP_CONFIG } from '~/config/app'
+
 // Collapse state is persisted by the ui store (localStorage), not by Nuxt UI
 const ui = useUiStore()
+const filters = useFiltersStore()
+const periodLabel = usePeriodLabel()
 
 // Bootstrap: clients, data freshness and the anchor date for period presets
 const { data: meta } = await useAppMeta()
 watch(meta, (m) => m && ui.setMeta(m), { immediate: true })
 
 useFiltersUrlSync()
+
+// Sidebar badge: unread open alerts for the current client and marketplace
+const alertCount = useAlerts({ pageSize: 1, status: ['open'] })
+watch(
+  () => alertCount.data.value?.unread,
+  (n) => {
+    if (n !== undefined) ui.unreadAlerts = n
+  },
+  { immediate: true },
+)
 
 // The panel body is the scroll container, so the router's scroll-to-top never reaches it
 const route = useRoute()
@@ -20,7 +34,17 @@ watch(
 </script>
 
 <template>
-  <UDashboardGroup unit="rem" :persistent="false">
+  <UDashboardGroup
+    unit="rem"
+    :persistent="false"
+    class="print:static print:overflow-visible print:block"
+  >
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-inverted"
+    >
+      Skip to content
+    </a>
     <UDashboardSidebar
       v-if="!ui.presentMode"
       v-model:collapsed="ui.sidebarCollapsed"
@@ -29,7 +53,7 @@ watch(
       :min-size="16"
       :max-size="16"
       :collapsed-size="4"
-      class="bg-(--app-sidebar)"
+      class="bg-(--app-sidebar) print:hidden"
       :ui="{
         header: 'border-b border-default',
         body: 'gap-2 py-3',
@@ -60,16 +84,28 @@ watch(
 
     <UDashboardPanel id="main" :ui="{ body: 'p-0 sm:p-0 gap-0 sm:gap-0' }">
       <template v-if="!ui.presentMode" #header>
-        <AppTopBar>
+        <AppTopBar class="print:hidden">
           <template #filters>
             <FilterBar />
           </template>
         </AppTopBar>
-        <AppBreadcrumbs />
+        <AppBreadcrumbs class="print:hidden" />
       </template>
 
       <template #body>
-        <main class="mx-auto w-full max-w-[1600px] p-4 sm:p-6 flex flex-col gap-6">
+        <main
+          id="main-content"
+          tabindex="-1"
+          class="mx-auto w-full max-w-[1600px] p-4 sm:p-6 flex flex-col gap-6 outline-none"
+        >
+          <!-- Print-only context line (client, marketplace, period); client-only because of the timestamp -->
+          <ClientOnly>
+            <p class="hidden print:block text-xs text-muted">
+              {{ APP_CONFIG.name }} · {{ ui.activeClient.name }} ·
+              {{ filters.marketplace === 'ALL' ? 'All marketplaces' : filters.marketplace }} ·
+              {{ periodLabel }} · printed {{ formatDate(new Date(), 'MMM D, YYYY h:mm A') }}
+            </p>
+          </ClientOnly>
           <PresentModeShell>
             <slot />
           </PresentModeShell>

@@ -8,6 +8,8 @@ import type {
   Role,
   SettingsResponse,
   TeamMember,
+  UpdateProfileRequest,
+  UserProfile,
 } from '~/types/api'
 
 /** GET /settings — profile, users, clients, connections, goals, notifications */
@@ -20,6 +22,7 @@ export function useSettingsActions() {
   const api = useApi()
   const filters = useFiltersStore()
   return {
+    saveProfile: (patch: UpdateProfileRequest) => api.put<UserProfile>('/settings/profile', patch),
     inviteUser: (req: InviteUserRequest) => api.post<TeamMember>('/settings/users/invite', req),
     setRole: (id: string, role: Role) => api.patch<TeamMember>(`/settings/users/${id}`, { role }),
     createClient: (req: CreateClientRequest) => api.post<Client>('/settings/clients', req),

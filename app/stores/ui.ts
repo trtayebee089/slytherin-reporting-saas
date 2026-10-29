@@ -32,8 +32,8 @@ export const useUiStore = defineStore('ui', () => {
       },
   )
 
-  // TODO(step 8): driven by useAlerts()
-  const unreadAlerts = ref(7)
+  /** Open, unread alerts for the sidebar badge (set by the layout and the Alerts page) */
+  const unreadAlerts = ref(0)
 
   const presentMode = ref(false)
 

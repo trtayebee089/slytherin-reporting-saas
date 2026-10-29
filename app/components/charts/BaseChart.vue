@@ -24,15 +24,30 @@ const VChart = defineAsyncComponent(async () => {
   return (await import('vue-echarts')).default
 })
 
+// Register for the Export menu (PNG of charts). The rendered canvas is read directly:
+// the async component wrapper does not expose vue-echarts' instance methods.
+const root = useTemplateRef<HTMLElement>('root')
+registerChart({
+  id: useId(),
+  title: () => sectionTitle(root.value, props.summary),
+  toDataURL: () => root.value?.querySelector('canvas')?.toDataURL('image/png'),
+})
+
 const style = computed(() => ({
   height: typeof props.height === 'number' ? `${props.height}px` : props.height,
 }))
 </script>
 
 <template>
-  <div class="relative w-full" :style="style" role="img" :aria-label="summary">
+  <div ref="root" class="relative w-full" :style="style" role="img" :aria-label="summary">
     <ClientOnly>
-      <VChart :option="option" autoresize class="!h-full !w-full" @click="emit('click', $event)" />
+      <VChart
+        ref="chart"
+        :option="option"
+        autoresize
+        class="!h-full !w-full"
+        @click="emit('click', $event)"
+      />
       <template #fallback>
         <USkeleton class="h-full w-full rounded-md" />
       </template>

@@ -956,6 +956,9 @@ export interface SettingsResponse {
   notifications: NotificationPrefs
 }
 
+/** PUT /settings/profile → UserProfile (email is read-only) */
+export type UpdateProfileRequest = Partial<Omit<UserProfile, 'email'>>
+
 /** POST /settings/users/invite */
 export interface InviteUserRequest {
   email: string

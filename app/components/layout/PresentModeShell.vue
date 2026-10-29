@@ -58,7 +58,8 @@ if (import.meta.client) {
     async (on) => {
       document.documentElement.classList.toggle('present-mode', on)
       if (on) {
-        await document.documentElement.requestFullscreen?.().catch(() => {})
+        // Don't wait: the request can stay pending when the button that triggered it disappears
+        void document.documentElement.requestFullscreen?.().catch(() => {})
         await nextTick()
         go(0)
       } else {

@@ -24,11 +24,13 @@ import type {
   SettingsResponse,
   TaskUpdateRequest,
   TeamMember,
+  UserProfile,
   WorkspaceResponse,
   WorkspaceTask,
 } from '~~/app/types/api'
-import { addDays, daysBetween, resolvePeriod } from '~~/shared/utils/period'
+import { addDays, comparisonRange, daysBetween, resolvePeriod } from '~~/shared/utils/period'
 import { listAlerts } from './alerts'
+import { inventoryRows } from './inventory'
 import {
   CURRENCY,
   DATA_END,
@@ -224,15 +226,17 @@ function narrative(
   ].join('')
 }
 
-export function buildReview(q: ParsedQuery, type: 'weekly' | 'monthly'): ReviewDocument {
-  // Monthly reviews always cover a whole calendar month
+/** Monthly reviews always cover a whole calendar month, whatever period the filter shows */
+function monthlyPeriod(q: ParsedQuery, type: 'weekly' | 'monthly') {
   if (type === 'monthly' && q.preset !== 'month') {
     q.current = resolvePeriod('month', DATA_END)
-    q.comparison =
-      q.compare === 'none'
-        ? null
-        : { from: addDays(q.current.from, -30), to: addDays(q.current.from, -1) }
+    q.comparison = comparisonRange(q.current, q.compare, 'month')
+    q.preset = 'month'
   }
+}
+
+export function buildReview(q: ParsedQuery, type: 'weekly' | 'monthly'): ReviewDocument {
+  monthlyPeriod(q, type)
   const alerts = listAlerts(q.client).filter((a) => a.status === 'open')
   const sections: ReviewSection[] = q.mps.map((mp) => {
     const scope = { ...q.scope, mps: [mp], toUsd: false }
@@ -297,7 +301,12 @@ export function buildReview(q: ParsedQuery, type: 'weekly' | 'monthly'): ReviewD
           Date.parse(`${DATA_END}T08:00:00Z`) - Math.floor(r() * 30) * 3_600_000,
         ).toISOString(),
       updatedBy: edit?.updatedBy ?? 'AI draft',
-      approvedBy: status === 'approved' ? 'Ayesha Rahman' : null,
+      approvedBy:
+        status === 'approved'
+          ? edit?.status === 'approved'
+            ? edit.updatedBy
+            : 'Ayesha Rahman'
+          : null,
     }
   })
   const label = type === 'weekly' ? 'Weekly business review' : 'Monthly business review'
@@ -351,6 +360,7 @@ export function updateReviewSection(
   mp: MarketplaceCode,
   patch: ReviewSectionUpdate,
 ) {
+  monthlyPeriod(q, type)
   const key = `${q.client}|${type}|${q.current.from}|${mp}`
   reviewEdits.set(key, {
     ...reviewEdits.get(key),
@@ -440,11 +450,39 @@ export function answer(q: ParsedQuery, question: string): AskResponse {
     }
   }
   if (/stock|inventory|run out/.test(text)) {
+    const rows = inventoryRows(q.client)
+      .filter((r) => q.mps.includes(r.marketplace) && r.daysOfCover !== null)
+      .sort((a, b) => (a.daysOfCover ?? 0) - (b.daysOfCover ?? 0))
+      .slice(0, 8)
+      .map((r) => ({
+        title: q.catalog.byAsin.get(r.asin)!.shortTitle,
+        marketplace: r.marketplace,
+        available: r.available,
+        daysOfCover: Math.round(r.daysOfCover ?? 0),
+        stockout: r.projectedStockout
+          ? new Date(`${r.projectedStockout}T00:00:00Z`).toLocaleDateString('en-US', {
+              month: 'short',
+              day: 'numeric',
+              timeZone: 'UTC',
+            })
+          : '—',
+        restock: r.suggestedRestock,
+      }))
     return {
       ...base,
-      answer:
-        'Here are the products with the least stock cover. Restock suggestions assume a 30-day lead time and 60 days target cover.',
-      visualization: null,
+      answer: `${rows.filter((r) => r.daysOfCover < 14).length} products are under 14 days of cover. Restock suggestions assume a 30-day lead time and 60 days target cover.`,
+      visualization: {
+        type: 'table',
+        columns: [
+          { key: 'title', label: 'Product', format: 'text' },
+          { key: 'marketplace', label: 'MP', format: 'text' },
+          { key: 'available', label: 'Available', format: 'number' },
+          { key: 'daysOfCover', label: 'Days cover', format: 'number' },
+          { key: 'stockout', label: 'Stockout', format: 'text' },
+          { key: 'restock', label: 'Restock qty', format: 'number' },
+        ],
+        rows,
+      },
       query: `SELECT asin, marketplace, available, days_of_cover\nFROM inventory_snapshot\nWHERE client = '${q.client}'\nORDER BY days_of_cover ASC\nLIMIT 10;`,
     }
   }
@@ -514,7 +552,7 @@ export function getWorkspace(clientId: string, mps: MarketplaceCode[]): Workspac
     const r = rng(mix(hashString(clientId), 808))
     tasks = TASK_TITLES.map((title, i) => {
       const mp =
-        (title.match(/\((US|UK|CA|AU)\)/)?.[1] as MarketplaceCode | undefined) ??
+        (title.match(/\b(US|UK|CA|AU)\b/)?.[1] as MarketplaceCode | undefined) ??
         (['US', 'UK', 'CA', 'AU'] as const)[i % 4] ??
         'US'
       return {
@@ -779,15 +817,23 @@ let notifications: NotificationPrefs = {
   },
 }
 
+let profile: UserProfile = {
+  name: 'Demo User',
+  email: 'demo@company.com',
+  timezone: 'Asia/Dhaka',
+  avatarUrl: null,
+  defaultMarketplace: 'ALL',
+}
+
+export function saveProfile(patch: Partial<UserProfile>): UserProfile {
+  // Email belongs to the identity provider; it cannot be changed here
+  profile = { ...profile, ...patch, email: profile.email }
+  return profile
+}
+
 export function getSettings(clientId: string): SettingsResponse {
   return {
-    profile: {
-      name: 'Demo User',
-      email: 'demo@company.com',
-      timezone: 'Asia/Dhaka',
-      avatarUrl: null,
-      defaultMarketplace: 'ALL',
-    },
+    profile,
     users,
     clients: listClients(),
     connections,

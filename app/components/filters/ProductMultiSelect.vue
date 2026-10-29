@@ -43,7 +43,7 @@ const summary = computed(() => {
     :content="{ align: 'start' }"
     :ui="{ content: 'min-w-96' }"
     aria-label="Filter products"
-    class="w-56"
+    class="w-48"
   >
     <template #default>
       <span class="truncate" :class="filters.asins.length ? 'text-highlighted' : 'text-muted'">{{

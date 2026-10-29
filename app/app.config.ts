@@ -9,5 +9,12 @@ export default defineAppConfig({
       warning: 'amber',
       info: 'sky',
     },
+    // Tab bars scroll sideways on small screens instead of truncating labels
+    tabs: {
+      slots: {
+        list: 'overflow-x-auto overflow-y-hidden',
+        trigger: 'shrink-0',
+      },
+    },
   },
 })

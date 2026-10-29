@@ -33,6 +33,7 @@ export const PERMISSIONS = [
   'settings.users',
   'settings.clients',
   'settings.connections',
+  'settings.goals',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -43,7 +44,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: ALL,
   team_lead: ALL.filter((p) => p !== 'settings.clients'),
   analyst: ALL.filter(
-    (p) => !['settings.users', 'settings.clients', 'reviews.approve'].includes(p),
+    (p) => !['settings.users', 'settings.clients', 'settings.goals', 'reviews.approve'].includes(p),
   ),
   client_viewer: [
     'overview.view',

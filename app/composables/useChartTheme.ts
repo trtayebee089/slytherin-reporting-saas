@@ -109,6 +109,10 @@ export function useChartTheme() {
 export function baseChartOptions(p: ChartPalette) {
   return {
     textStyle: { fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif', color: p.textMuted },
+    // No chart animation when the OS asks for reduced motion
+    animation:
+      typeof window === 'undefined' ||
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     animationDuration: 400,
     grid: { left: 8, right: 12, top: 28, bottom: 8, containLabel: true },
     tooltip: {

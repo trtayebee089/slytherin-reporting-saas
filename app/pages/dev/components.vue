@@ -7,6 +7,14 @@ import type { CampaignRow, Comment, SalesAsinRow } from '~/types/api'
 import type { DataColumn } from '~/utils/table'
 import type { ChartSeries } from '~/utils/chart'
 
+definePageMeta({
+  // Development aid only: 404 in production builds
+  middleware: () => {
+    if (!import.meta.dev)
+      return abortNavigation(createError({ statusCode: 404, statusMessage: 'Page not found' }))
+  },
+})
+
 useHead({ title: 'Component gallery' })
 
 const ui = useUiStore()

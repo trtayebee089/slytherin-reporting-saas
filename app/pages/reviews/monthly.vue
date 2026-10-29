@@ -3,5 +3,5 @@ useHead({ title: 'Monthly Review' })
 </script>
 
 <template>
-  <PagePlaceholder title="Monthly Review" :step="8" icon="i-lucide-calendar-days" />
+  <ReviewDocumentView type="monthly" />
 </template>

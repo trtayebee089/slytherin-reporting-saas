@@ -102,6 +102,18 @@
   border-radius: calc(var(--ui-radius) * 2);
 }
 
+/* Respect the OS "reduce motion" setting everywhere */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Presentation mode: larger type, highlighted current section */
 html.present-mode {
   font-size: 118%;
@@ -119,5 +131,40 @@ html.present-mode .present-active {
 @media print {
   html.present-mode {
     font-size: 100%;
+  }
+
+  /* The dashboard shell is a fixed, scrolling frame on screen; let it flow on paper */
+  html,
+  body,
+  #__nuxt,
+  #__nuxt > div,
+  #dashboard-panel-main,
+  #dashboard-panel-main [data-slot='body'] {
+    position: static !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body {
+    background: #fff !important;
+  }
+
+  .card,
+  section,
+  article {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+
+  /* Interactive controls are noise on paper */
+  main button:not([role='radio']),
+  [role='toolbar'],
+  [data-slot='toggle'] {
+    display: none !important;
+  }
+
+  @page {
+    margin: 12mm;
   }
 }
