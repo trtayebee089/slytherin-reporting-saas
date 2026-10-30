@@ -43,21 +43,26 @@ class PasswordResetController extends Controller
             'password' => ['required', 'confirmed', PasswordRule::defaults()],
         ]);
 
-        $status = Password::broker()->reset(
-            ['email' => strtolower($data['email']), 'token' => $data['token'], 'password' => $data['password']],
-            function (User $user, string $password) {
-                if ($user->status === UserStatus::Disabled) {
-                    return;
-                }
-                $user->forceFill([
-                    'password' => $password,
-                    'status' => UserStatus::Active,
-                    'email_verified_at' => $user->email_verified_at ?? now(),
-                ])->save();
-                // A new password signs the account out everywhere
-                $user->tokens()->delete();
-            },
-        );
+        $credentials = ['email' => strtolower($data['email']), 'token' => $data['token'], 'password' => $data['password']];
+        $apply = function (User $user, string $password) {
+            if ($user->status === UserStatus::Disabled) {
+                return;
+            }
+            $user->forceFill([
+                'password' => $password,
+                'status' => UserStatus::Active,
+                'email_verified_at' => $user->email_verified_at ?? now(),
+            ])->save();
+            // A new password signs the account out everywhere
+            $user->tokens()->delete();
+        };
+
+        $status = Password::broker()->reset($credentials, $apply);
+        // Invitation links live longer (72 h) but only ever work for accounts still invited
+        $invited = User::query()->where('email', $credentials['email'])->where('status', UserStatus::Invited)->exists();
+        if ($status === Password::INVALID_TOKEN && $invited) {
+            $status = Password::broker('invites')->reset($credentials, $apply);
+        }
 
         if ($status !== Password::PASSWORD_RESET) {
             throw ValidationException::withMessages(['email' => __($status)]);

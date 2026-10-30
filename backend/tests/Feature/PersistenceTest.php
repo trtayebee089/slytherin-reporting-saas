@@ -48,9 +48,10 @@ class PersistenceTest extends ApiTestCase
 
     public function test_alert_rules_create_and_update(): void
     {
+        $admin = $this->makeUser(Role::Admin);
         $rule = ['id' => 'rule_new', 'name' => 'Custom', 'metric' => 'acos', 'condition' => 'above', 'threshold' => 0.35, 'marketplace' => 'US', 'channel' => 'email', 'severity' => 'low', 'enabled' => true, 'lastTriggeredAt' => '2000-01-01T00:00:00Z'];
-        $this->as($this->lead)->putJson('/api/alerts/rules/rule_new', $rule)->assertOk()->assertJsonPath('lastTriggeredAt', null)->assertJsonPath('threshold', 0.35);
-        $this->as($this->lead)->putJson('/api/alerts/rules/rule_new', ['enabled' => false] + $rule)->assertOk()->assertJsonPath('enabled', false);
+        $this->as($admin)->putJson('/api/alerts/rules/rule_new', $rule)->assertOk()->assertJsonPath('lastTriggeredAt', null)->assertJsonPath('threshold', 0.35);
+        $this->as($admin)->putJson('/api/alerts/rules/rule_new', ['enabled' => false] + $rule)->assertOk()->assertJsonPath('enabled', false);
         $this->assertSame(1, collect($this->as($this->lead)->getJson('/api/alerts/rules')->json())->where('id', 'rule_new')->count());
     }
 

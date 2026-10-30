@@ -30,12 +30,17 @@ enum Role: string
 
         return match ($this) {
             self::Admin => $all,
-            self::TeamLead => $without(Permission::SettingsClients),
+            self::TeamLead => $without(Permission::SettingsClients, Permission::AlertsRules),
             self::Analyst => $without(
                 Permission::SettingsUsers,
                 Permission::SettingsClients,
                 Permission::SettingsGoals,
                 Permission::ReviewsApprove,
+                Permission::AlertsRules,
+                // Analysts prepare imports; a team lead or admin confirms them
+                Permission::FeederConfirm,
+                Permission::FeederCogs,
+                Permission::FeederFees,
             ),
             self::ClientViewer => [
                 Permission::OverviewView,

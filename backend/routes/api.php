@@ -5,6 +5,9 @@ use App\Http\Controllers\Api\AlertController;
 use App\Http\Controllers\Api\AnalyticsController;
 use App\Http\Controllers\Api\AskController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\DataFeeder\CostController;
+use App\Http\Controllers\Api\DataFeeder\FeeController;
+use App\Http\Controllers\Api\DataFeeder\ImportController;
 use App\Http\Controllers\Api\MetaController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\ProductController;
@@ -23,7 +26,8 @@ use Illuminate\Support\Facades\Route;
 */
 
 // ── Auth (public) ──
-Route::post('auth/login', [AuthController::class, 'login']);
+// Per-IP cap on top of the per-email+IP limit inside the controller (stops email spraying)
+Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:login-ip');
 Route::middleware('throttle:password-reset')->group(function () {
     Route::post('auth/forgot-password', [PasswordResetController::class, 'forgot']);
     Route::post('auth/reset-password', [PasswordResetController::class, 'reset']);
@@ -62,7 +66,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
 
     // ── Alerts ──
     Route::get('alerts/rules', [AlertController::class, 'rules'])->middleware('permission:alerts.view');
-    Route::put('alerts/rules/{id}', [AlertController::class, 'saveRule'])->middleware('permission:alerts.manage');
+    Route::put('alerts/rules/{id}', [AlertController::class, 'saveRule'])->middleware('permission:alerts.rules');
     Route::post('alerts/bulk', [AlertController::class, 'bulk'])->middleware('permission:alerts.manage');
     Route::get('alerts', [AlertController::class, 'index'])->middleware('permission:alerts.view');
     Route::patch('alerts/{id}', [AlertController::class, 'update'])->whereNumber('id')->middleware('permission:alerts.manage');
@@ -95,4 +99,33 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
     Route::post('settings/clients', [SettingsController::class, 'createClient'])->middleware('permission:settings.clients');
     Route::post('settings/connections/{id}/reconnect', [SettingsController::class, 'reconnect'])->middleware('permission:settings.connections');
     Route::put('settings/goals', [SettingsController::class, 'goals'])->middleware('permission:settings.goals');
+
+    // ── Data Feeder (every route except meta is client-scoped: ?client=…) ──
+    Route::prefix('data-feeder')->group(function () {
+        Route::get('meta', [ImportController::class, 'meta'])->middleware('permission:feeder.view');
+
+        Route::middleware('permission:feeder.view')->group(function () {
+            Route::get('imports', [ImportController::class, 'index']);
+            Route::get('imports/{id}', [ImportController::class, 'show'])->whereNumber('id');
+            Route::get('imports/{id}/rows', [ImportController::class, 'rows'])->whereNumber('id');
+            Route::get('imports/{id}/errors.csv', [ImportController::class, 'errors'])->whereNumber('id');
+            Route::get('imports/{id}/file', [ImportController::class, 'file'])->whereNumber('id');
+            Route::get('cogs', [CostController::class, 'index']);
+            Route::get('cogs/{asin}', [CostController::class, 'show'])->where('asin', '[A-Za-z0-9]{10}');
+            Route::get('fees', [FeeController::class, 'index']);
+            Route::get('fees/{entryId}', [FeeController::class, 'show'])->whereNumber('entryId');
+        });
+        Route::middleware(['permission:feeder.import', 'throttle:imports'])->group(function () {
+            Route::post('imports', [ImportController::class, 'store']);
+            Route::post('imports/{id}/preview', [ImportController::class, 'preview'])->whereNumber('id');
+            Route::post('imports/{id}/retry', [ImportController::class, 'retry'])->whereNumber('id');
+        });
+        Route::post('imports/{id}/confirm', [ImportController::class, 'confirm'])->whereNumber('id')->middleware('permission:feeder.confirm');
+        Route::post('cogs', [CostController::class, 'store'])->middleware('permission:feeder.cogs');
+        Route::middleware('permission:feeder.fees')->group(function () {
+            Route::post('fees', [FeeController::class, 'store']);
+            Route::put('fees/{entryId}', [FeeController::class, 'update'])->whereNumber('entryId');
+            Route::post('fees/{entryId}/void', [FeeController::class, 'void'])->whereNumber('entryId');
+        });
+    });
 });

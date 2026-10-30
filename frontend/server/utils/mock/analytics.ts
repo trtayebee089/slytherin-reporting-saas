@@ -481,6 +481,13 @@ export function buildProfit(q: ParsedQuery): ProfitResponse {
     })),
     marginPct: metric(derive.margin(t), tp ? derive.margin(tp) : null, 4),
     rows: sortRows(rows, q.sort, 'revenue'),
+    // The generator reports COGS for every unit; no manual costs exist in mock mode
+    cogsCoverage: {
+      manualUnits: 0,
+      reportedUnits: rows.reduce((s, r) => s + r.units, 0),
+      missingUnits: 0,
+      missingAsins: [],
+    },
   }
 }
 

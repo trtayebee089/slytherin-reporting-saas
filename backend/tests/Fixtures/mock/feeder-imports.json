@@ -1,0 +1,35 @@
+{
+ "items": [
+  {
+   "id": "101",
+   "client": "wavesrx",
+   "importType": "marketplace_daily_metrics",
+   "source": "generic",
+   "status": "preview_ready",
+   "filename": "feeder.csv",
+   "fileFormat": "csv",
+   "fileSize": 151,
+   "market": "US",
+   "currency": null,
+   "periodStart": null,
+   "periodEnd": null,
+   "counts": {
+    "total": 2,
+    "valid": 1,
+    "rejected": 1,
+    "identical": 0,
+    "conflict": 0,
+    "imported": 0
+   },
+   "errorSummary": "1 rows have problems; download the error report for details.",
+   "uploadedBy": "Demo User",
+   "uploadedAt": "2026-10-29T12:24:17.064Z",
+   "committedAt": null,
+   "committedBy": null,
+   "fileAvailable": true
+  }
+ ],
+ "total": 1,
+ "page": 1,
+ "pageSize": 25
+}

@@ -23,6 +23,17 @@ class DataFreshness
         return $this->cache[$client->id] ??= $this->metrics->dataThroughByMarketplace($client->id);
     }
 
+    /** @var array<int, string|null> */
+    private array $first = [];
+
+    /** First loaded data day of the client */
+    public function firstDate(Client $client): ?string
+    {
+        return array_key_exists($client->id, $this->first)
+            ? $this->first[$client->id]
+            : $this->first[$client->id] = $this->metrics->firstDate($client->id);
+    }
+
     /** Earliest "latest day" across the client's marketplaces; yesterday when nothing is loaded. */
     public function anchor(Client $client): string
     {

@@ -22,9 +22,12 @@ export function safeRedirect(target: unknown, fallback = '/overview'): string {
 export function useAuth() {
   const store = useAuthStore()
   const api = useApi()
+  // JS-readable by design (SSR and the browser both send it as a bearer token); HTTPS-only
+  // outside development. See docs/architecture.md for the remaining XSS risk and the BFF plan.
   const token = useCookie<string | null>(TOKEN_COOKIE, {
     maxAge: SEVEN_DAYS,
     sameSite: 'lax',
+    secure: !import.meta.dev,
     default: () => null,
   })
   // Dev-only role override so the role switcher survives reloads (and SSR renders the same nav)

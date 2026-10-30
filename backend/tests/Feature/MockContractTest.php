@@ -6,7 +6,9 @@ use App\Enums\Role;
 use App\Models\ReviewComment;
 use App\Models\ReviewSection;
 use App\Models\User;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -139,6 +141,40 @@ class MockContractTest extends ApiTestCase
         $this->assertSameShape($mock, $real, $fixture);
     }
 
+    /** Data Feeder responses (imports, COGS, fees) keep the mock's shape too */
+    public function test_data_feeder_responses_have_the_mock_shape(): void
+    {
+        Storage::fake('local');
+        $csv = "Date,Sales,Units,PPC Cost,PPC Sales,PPC Orders,PPC Units,PPC Impressions,PPC Clicks\n2026-10-01,100.50,4,10,30,2,2,500,20\n2026-10-02,oops,1,1,1,1,1,1,1\n";
+        $shape = fn (string $fixture, $res) => $this->assertSameShape(
+            json_decode(file_get_contents(base_path("tests/Fixtures/mock/$fixture.json"))),
+            json_decode($res->getContent()),
+            $fixture,
+        );
+
+        $up = $this->as($this->admin)->post('/api/data-feeder/imports?client=wavesrx', [
+            'importType' => 'marketplace_daily_metrics', 'source' => 'generic', 'market' => 'US',
+            'file' => UploadedFile::fake()->createWithContent('feeder.csv', $csv),
+        ])->assertCreated();
+        $shape('feeder-upload', $up);
+        $id = $up->json('id');
+        $shape('feeder-preview', $this->as($this->admin)->postJson("/api/data-feeder/imports/$id/preview?client=wavesrx", [])->assertOk());
+        $shape('feeder-rows', $this->as($this->admin)->getJson("/api/data-feeder/imports/$id/rows?client=wavesrx")->assertOk());
+        $shape('feeder-imports', $this->as($this->admin)->getJson('/api/data-feeder/imports?client=wavesrx')->assertOk());
+        $shape('feeder-meta', $this->as($this->admin)->getJson('/api/data-feeder/meta')->assertOk());
+
+        $fee = ['market' => 'US', 'category' => 'awd_storage_fee', 'periodStart' => '2026-10-08', 'periodEnd' => '2026-10-21', 'amount' => 120.5, 'currency' => 'USD', 'referenceType' => 'settlement', 'reference' => 'S-1', 'notes' => 'n', 'sourceDescription' => 's'];
+        $entryId = $this->as($this->admin)->postJson('/api/data-feeder/fees?client=wavesrx', $fee)->assertCreated()->json('entryId');
+        $this->as($this->admin)->putJson("/api/data-feeder/fees/$entryId?client=wavesrx", ['amount' => 125, 'reason' => 'Invoice'] + $fee)->assertOk();
+        $shape('feeder-fees', $this->as($this->admin)->getJson('/api/data-feeder/fees?client=wavesrx&market=US&from=2026-10-08&to=2026-10-21')->assertOk());
+        $shape('feeder-fee-history', $this->as($this->admin)->getJson("/api/data-feeder/fees/$entryId?client=wavesrx")->assertOk());
+
+        $cost = $this->as($this->admin)->postJson('/api/data-feeder/cogs?client=wavesrx', ['asin' => $this->asin, 'marketplace' => 'US', 'unitCost' => 8, 'currency' => 'USD', 'effectiveFrom' => '2026-01-01', 'supplierCost' => 6, 'notes' => 'n', 'reference' => 'PO-1'])->assertCreated();
+        $shape('feeder-cost', $cost);
+        $shape('feeder-cogs', $this->as($this->admin)->getJson("/api/data-feeder/cogs?client=wavesrx&marketplace=US&search={$this->asin}&date=2026-10-21")->assertOk());
+        $shape('feeder-cost-history', $this->as($this->admin)->getJson("/api/data-feeder/cogs/{$this->asin}?client=wavesrx")->assertOk());
+    }
+
     public function test_login_has_the_mock_shape(): void
     {
         $real = json_decode($this->postJson('/api/auth/login', ['email' => 'ada@example.test', 'password' => self::PASSWORD, 'remember' => true])->assertOk()->getContent());
@@ -169,6 +205,10 @@ class MockContractTest extends ApiTestCase
                 $this->assertSameShape($mock[0], $real[0], $path.'[0]');
             }
 
+            return;
+        }
+        // Record<string, …> fields: their keys depend on the data, only the type is fixed
+        if (is_object($mock) && preg_match('/\.(values|sourceValues|before|after|meta)$/', $path)) {
             return;
         }
         if (is_object($mock)) {

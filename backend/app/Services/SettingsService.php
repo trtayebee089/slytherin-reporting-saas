@@ -137,7 +137,7 @@ class SettingsService
 
             return $user;
         });
-        Password::broker()->sendResetLink(['email' => $user->email]);
+        Password::broker('invites')->sendResetLink(['email' => $user->email]);
 
         return $user->load('clients');
     }

@@ -1,0 +1,39 @@
+{
+ "asin": "B0Q3P79463",
+ "sku": "WA-CLEA-01",
+ "title": "Waves RX Crystal Clear Epoxy Resin Kit, 16 oz",
+ "entries": [
+  {
+   "id": "108",
+   "marketplace": "US",
+   "unitCost": 8,
+   "currency": "USD",
+   "effectiveFrom": "2026-01-01",
+   "supplierCost": 6,
+   "notes": "n",
+   "reference": "PO-1",
+   "source": "manual",
+   "importBatchId": null,
+   "createdBy": "Demo User",
+   "createdAt": "2026-10-29T12:24:18.434Z",
+   "supersededAt": null,
+   "changeReason": null,
+   "active": true
+  }
+ ],
+ "audit": [
+  {
+   "id": "109",
+   "event": "cogs.created",
+   "actor": "Demo User",
+   "at": "2026-10-29T12:24:18.434Z",
+   "subjectId": "B0Q3P79463",
+   "before": null,
+   "after": {
+    "unitCost": 8,
+    "effectiveFrom": "2026-01-01"
+   },
+   "meta": null
+  }
+ ]
+}

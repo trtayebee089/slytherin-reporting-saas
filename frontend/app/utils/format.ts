@@ -165,3 +165,8 @@ export function formatRelative(iso: string, now: number = Date.now()): string {
   if (d < 7) return `${d}d ago`
   return formatDate(iso, 'MMM D')
 }
+
+/** "1 row", "3 rows" (count formatted with thousands separators) */
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${formatNumber(count)} ${count === 1 ? one : many}`
+}

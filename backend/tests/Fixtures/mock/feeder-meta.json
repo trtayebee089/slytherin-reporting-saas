@@ -1,0 +1,148 @@
+{
+ "types": [
+  {
+   "key": "marketplace_daily_metrics",
+   "label": "Marketplace daily metrics",
+   "fields": [
+    {
+     "key": "start_date",
+     "label": "Date",
+     "type": "date",
+     "required": true
+    },
+    {
+     "key": "end_date",
+     "label": "End date (must equal date)",
+     "type": "date",
+     "required": false
+    },
+    {
+     "key": "sales",
+     "label": "Sales",
+     "type": "money",
+     "required": true
+    }
+   ]
+  },
+  {
+   "key": "marketplace_period_metrics",
+   "label": "Marketplace period totals",
+   "fields": [
+    {
+     "key": "market",
+     "label": "Marketplace / country",
+     "type": "market",
+     "required": false
+    },
+    {
+     "key": "currency",
+     "label": "Currency",
+     "type": "currency",
+     "required": false
+    },
+    {
+     "key": "period_start",
+     "label": "Period start",
+     "type": "date",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "product_costs",
+   "label": "Product COGS",
+   "fields": [
+    {
+     "key": "asin",
+     "label": "ASIN",
+     "type": "asin",
+     "required": false
+    },
+    {
+     "key": "sku",
+     "label": "SKU",
+     "type": "text",
+     "required": false
+    },
+    {
+     "key": "marketplace",
+     "label": "Marketplace (blank = all)",
+     "type": "dashboard_marketplace",
+     "required": false
+    }
+   ]
+  }
+ ],
+ "sources": [
+  {
+   "key": "scale_insights",
+   "label": "Scale Insights",
+   "types": [
+    "marketplace_daily_metrics"
+   ],
+   "note": "Daily metrics tab, one marketplace per file or sheet. The header row is detected automatically."
+  },
+  {
+   "key": "sellerboard",
+   "label": "Sellerboard",
+   "types": [
+    "marketplace_period_metrics",
+    "product_costs"
+   ],
+   "note": "Flat table: one row per marketplace (and optionally per period)."
+  },
+  {
+   "key": "generic",
+   "label": "Other / generic CSV or XLSX",
+   "types": [
+    "marketplace_daily_metrics",
+    "marketplace_period_metrics",
+    "product_costs"
+   ],
+   "note": "Any flat table. Map each column in the preview step."
+  }
+ ],
+ "markets": [
+  {
+   "code": "US",
+   "currency": "USD"
+  },
+  {
+   "code": "CA",
+   "currency": "CAD"
+  },
+  {
+   "code": "UK",
+   "currency": "GBP"
+  }
+ ],
+ "currencies": [
+  "USD",
+  "CAD",
+  "GBP"
+ ],
+ "feeCategories": [
+  {
+   "key": "referral_fee",
+   "label": "Referral fee",
+   "markets": null,
+   "coveredByAsinFacts": true
+  },
+  {
+   "key": "fba_fulfillment_fee",
+   "label": "FBA per-unit fulfilment fee",
+   "markets": null,
+   "coveredByAsinFacts": true
+  },
+  {
+   "key": "fba_storage_fee",
+   "label": "FBA storage fee",
+   "markets": null,
+   "coveredByAsinFacts": true
+  }
+ ],
+ "limits": {
+  "maxFileBytes": 20971520,
+  "maxRows": 100000
+ }
+}

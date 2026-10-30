@@ -48,6 +48,8 @@ mode was evaluated first, as the task prefers it, and rejected for the current t
   - Tokens are hashed in the database and single-device: logout revokes only the token used.
   - Disabling a user or resetting a password revokes all of that user's tokens.
   - Expired tokens are pruned daily.
+- The cookie is `Secure` outside development, and login is also throttled per IP with a
+  constant-time response for unknown emails (audit A-03, A-05).
 - **Recommended hardening once the deployment is fixed:** put the API behind the Nuxt server as
   a backend-for-frontend (BFF). Nitro would hold the token in an HttpOnly, Secure cookie and
   proxy `/api` calls, so no token ever reaches browser JavaScript. Alternatively, serve both
@@ -86,12 +88,14 @@ that is a convenience, not security.
      changes their own role or status; team leads manage only people who share one of their
      clients, and can only invite people to clients they themselves have.
 
-| Role          | Pages (from the UI map)                                                       | Writes allowed                                                                                                               |
-| ------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Admin         | everything                                                                    | everything; sees all clients                                                                                                 |
-| Team lead     | everything except creating clients                                            | alerts, rules, reviews (edit and approve), workspace, notes, goals, users of their clients, connections (blocked, see below) |
-| Analyst       | everything except Settings › Users, Clients and Goals                         | alerts, rules, review edits (no approval), workspace, notes                                                                  |
-| Client viewer | Overview, Reviews, Sales, Ads, Products, Launches, Ops, Forecast, Alerts, Ask | own profile and notification preferences only                                                                                |
+| Role          | Pages (from the UI map)                                                       | Writes allowed                                                                                                                                        |
+| ------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admin         | everything                                                                    | everything; sees all clients; the only role that edits agency-wide alert rules (`alerts.rules`)                                                       |
+| Team lead     | everything except creating clients                                            | alerts, reviews (edit and approve), workspace, notes, goals, users of their clients, Data Feeder (confirm imports, COGS, fees), connections (blocked) |
+| Analyst       | everything except Settings › Users, Clients and Goals                         | alerts, review edits (no approval), workspace, notes, Data Feeder uploads and previews (not confirm, COGS or fees)                                    |
+| Client viewer | Overview, Reviews, Sales, Ads, Products, Launches, Ops, Forecast, Alerts, Ask | own profile and notification preferences only                                                                                                         |
+
+Client viewers have no Data Feeder access (costs and fees are internal).
 
 ### Ambiguous rules resolved here (please confirm)
 
@@ -103,8 +107,8 @@ that is a convenience, not security.
    to clients. The UI only uses the list for assigning work, which client viewers cannot do.
 4. **`GET /settings` returns `users: []` without `settings.users`.** Analysts do not see the user
    list.
-5. **Alert rules are agency-wide**, not per client, as in the mock. Any role with `alerts.manage`
-   edits them.
+5. **Alert rules are agency-wide**, not per client, as in the mock. Since 29 Oct only admins
+   (who see every client) may change them; team leads and analysts still manage alerts.
 6. **Owners and assignees are display names in the contract.** The API resolves a name to an
    active staff member with access to the client and rejects unknown or ambiguous names with 422.
    Switching the contract to user ids is recommended.
@@ -211,6 +215,33 @@ the front end to Laravel were deliberately small:
 Errors from the API use the mock's (h3) shape, `{ statusCode, statusMessage, message, errors? }`,
 and the HTTP reason phrase carries the message, which `friendlyError()` shows. A 401 still signs
 the user out.
+
+## Data Feeder
+
+Manual data entry and exported-file ingestion; full rules in [data-feeder.md](data-feeder.md).
+
+```
+Upload ─► UploadInspector (size, signature, UTF-8, zip-bomb, macros) ─► private storage
+       ─► SheetReader (OpenSpout, streaming, formulas flagged, never evaluated)
+       ─► header detection + alias auto-mapping (config/data_feeder.php)
+Preview ─► ValueParser per mapped cell ─► natural key ─► in-file duplicates
+        ─► compare with stored facts (identical / conflict) ─► import_rows    (nothing reportable)
+Confirm ─► preview fingerprint check ─► transaction, row locks, re-check ─► fact tables + audit
+```
+
+| Table                           | Holds                                                                                                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `import_batches`, `import_rows` | Batch metadata, mapping version, counts; per-row outcome, parsed values, source cells, errors                                    |
+| `marketplace_daily_metrics`     | Scale Insights–style marketplace daily totals (unique client + source + market + date)                                           |
+| `marketplace_period_metrics`    | Sellerboard-style marketplace period totals (unique client + source + market + period)                                           |
+| `product_costs`                 | Effective-dated unit costs; corrections supersede, `active_key` keeps one active version per product, marketplace scope and date |
+| `amazon_fee_entries`            | Versioned manual fees (`root_id`, `version`, `status` active, superseded or void)                                                |
+| `audit_events`                  | Actor, time, subject, before/after for imports, costs and fees                                                                   |
+
+Imported facts carry their own market code (any Amazon market, e.g. DE, SE), wider than the
+dashboard's US/UK/CA/AU. **Reporting integration:** effective-dated COGS feeds Profit.
+Imported marketplace totals and manual fees are stored with provenance but not mixed into the
+per-ASIN dashboard figures until the source-precedence decisions are made (data-feeder.md).
 
 ## Integration workstreams (not implemented)
 

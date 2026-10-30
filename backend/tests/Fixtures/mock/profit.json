@@ -86,5 +86,11 @@
    "marginPct": 0.349,
    "marginPctChange": 0.0227
   }
- ]
+ ],
+ "cogsCoverage": {
+  "manualUnits": 0,
+  "reportedUnits": 22476,
+  "missingUnits": 0,
+  "missingAsins": []
+ }
 }

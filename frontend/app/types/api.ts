@@ -666,12 +666,24 @@ export interface ProfitAsinRow {
   marginPctChange: number | null
 }
 
+/**
+ * Where the COGS of units sold in the period came from: effective-dated costs entered in the
+ * Data Feeder, the COGS reported by the data source, or nowhere (counted as 0 and listed).
+ */
+export interface CogsCoverage {
+  manualUnits: number
+  reportedUnits: number
+  missingUnits: number
+  missingAsins: string[]
+}
+
 /** GET /profit → */
 export interface ProfitResponse {
   period: PeriodContext
   waterfall: WaterfallStep[]
   marginPct: MetricValue
   rows: ProfitAsinRow[]
+  cogsCoverage: CogsCoverage
 }
 
 /* ───────────────────────────── New launches ───────────────────────────── */
@@ -983,3 +995,260 @@ export interface CreateClientRequest {
 
 /** PUT /settings/goals */
 export type UpdateGoalsRequest = MonthlyGoal[]
+
+/* ───────────────────────────── Data Feeder ───────────────────────────── */
+
+export type ImportType =
+  'marketplace_daily_metrics' | 'marketplace_period_metrics' | 'product_costs'
+export type ImportSource = 'scale_insights' | 'sellerboard' | 'generic'
+export type ImportStatus = 'uploaded' | 'preview_ready' | 'committed' | 'failed'
+export type ImportRowStatus =
+  'valid' | 'invalid' | 'duplicate' | 'identical' | 'conflict' | 'imported'
+export type ImportFieldType =
+  'date' | 'money' | 'integer' | 'currency' | 'market' | 'dashboard_marketplace' | 'asin' | 'text'
+export type DateFormatChoice = 'auto' | 'm/d/Y' | 'd/m/Y'
+
+/** GET /data-feeder/meta → what can be imported and recorded */
+export interface DataFeederMeta {
+  types: Array<{
+    key: ImportType
+    label: string
+    fields: Array<{ key: string; label: string; type: ImportFieldType; required: boolean }>
+  }>
+  sources: Array<{ key: ImportSource; label: string; types: ImportType[]; note: string }>
+  /** Amazon marketplaces accepted on imports and fees (wider than MarketplaceCode) */
+  markets: Array<{ code: string; currency: string }>
+  currencies: string[]
+  feeCategories: Array<{
+    key: string
+    label: string
+    /** null = every marketplace */
+    markets: string[] | null
+    /** Already part of the per-ASIN facts; manual entries are for reconciliation only */
+    coveredByAsinFacts: boolean
+  }>
+  limits: { maxFileBytes: number; maxRows: number }
+}
+
+export interface ImportCounts {
+  total: number
+  /** Ready to import (preview) */
+  valid: number
+  /** Invalid or duplicated inside the file */
+  rejected: number
+  /** Already stored with the same values (skipped) */
+  identical: number
+  /** Already stored with different values (never overwritten) */
+  conflict: number
+  imported: number
+}
+
+/** GET /data-feeder/imports → items */
+export interface ImportBatchSummary {
+  id: string
+  client: string
+  importType: ImportType
+  source: ImportSource
+  status: ImportStatus
+  filename: string
+  fileFormat: 'csv' | 'xlsx'
+  fileSize: number
+  market: string | null
+  currency: string | null
+  periodStart: ISODate | null
+  periodEnd: ISODate | null
+  counts: ImportCounts
+  errorSummary: string | null
+  uploadedBy: string
+  uploadedAt: ISODateTime
+  committedAt: ISODateTime | null
+  committedBy: string | null
+  fileAvailable: boolean
+}
+
+/** POST /data-feeder/imports, GET/POST …/imports/:id[/preview|/confirm|/retry] → */
+export interface ImportBatchDetail extends ImportBatchSummary {
+  sheets: string[]
+  sheet: string | null
+  headerRow: number | null
+  dateFormat: DateFormatChoice
+  mappingVersion: number
+  columns: Array<{
+    index: number
+    header: string
+    field: string | null
+    status: 'mapped' | 'unmapped' | 'ignored'
+  }>
+  fields: Array<{
+    key: string
+    label: string
+    type: ImportFieldType
+    required: boolean
+    /** Mapped column index */
+    column: number | null
+  }>
+  sampleRows: Array<{ row: number; cells: string[] }>
+  /** Set once validated; send it back to confirm (stale previews are refused) */
+  previewHash: string | null
+  previewedAt: ISODateTime | null
+}
+
+export type ImportBatchesResponse = Paginated<ImportBatchSummary>
+
+/** POST /data-feeder/imports/:id/preview (all optional; mapping is a patch, null unmaps) */
+export interface ImportPreviewRequest {
+  mapping?: Record<string, number | null>
+  sheet?: string | null
+  headerRow?: number | null
+  market?: string | null
+  currency?: string | null
+  periodStart?: ISODate | null
+  periodEnd?: ISODate | null
+  dateFormat?: DateFormatChoice
+}
+
+export interface ImportRowOutcome {
+  rowNumber: number
+  status: ImportRowStatus
+  values: Record<string, string | number | null> | null
+  sourceValues: Record<string, string>
+  errors: string[]
+  warnings: string[]
+}
+
+/** GET /data-feeder/imports/:id/rows?status= → */
+export type ImportRowsResponse = Paginated<ImportRowOutcome>
+
+export interface AuditEntry {
+  id: string
+  event: string
+  actor: string
+  at: ISODateTime
+  subjectId: string
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  meta: Record<string, unknown> | null
+}
+
+export type CogsStatus = 'configured' | 'partial' | 'unconfigured'
+
+/** GET /data-feeder/cogs → items: the cost that applies on `date` per marketplace */
+export interface CogsProductRow {
+  asin: string
+  parentAsin: string | null
+  sku: string | null
+  title: string
+  productId: string
+  marketplaces: MarketplaceCode[]
+  status: CogsStatus
+  costs: Array<{
+    marketplace: MarketplaceCode
+    unitCost: number | null
+    currency: string | null
+    effectiveFrom: ISODate | null
+    appliesFrom: 'marketplace' | 'default' | null
+    entryId: string | null
+  }>
+  /** Costs that start after `date` */
+  scheduled: number
+  lastUpdatedAt: ISODateTime | null
+  lastUpdatedBy: string | null
+}
+
+export type CogsResponse = Paginated<CogsProductRow> & { date: ISODate }
+
+export interface ProductCostEntry {
+  id: string
+  /** null = default cost for every marketplace (USD) */
+  marketplace: MarketplaceCode | null
+  unitCost: number
+  currency: string
+  effectiveFrom: ISODate
+  supplierCost: number | null
+  notes: string | null
+  reference: string | null
+  source: 'manual' | 'import'
+  importBatchId: string | null
+  createdBy: string
+  createdAt: ISODateTime
+  supersededAt: ISODateTime | null
+  changeReason: string | null
+  active: boolean
+}
+
+/** GET /data-feeder/cogs/:asin → */
+export interface CogsHistoryResponse {
+  asin: string
+  sku: string | null
+  title: string
+  entries: ProductCostEntry[]
+  audit: AuditEntry[]
+}
+
+/** POST /data-feeder/cogs (reason required to correct a cost with the same effective date) */
+export interface SaveCostRequest {
+  asin: string
+  marketplace: MarketplaceCode | null
+  unitCost: number
+  currency: string
+  effectiveFrom: ISODate
+  supplierCost?: number | null
+  notes?: string | null
+  reference?: string | null
+  reason?: string | null
+}
+
+export interface AmazonFeeEntry {
+  /** This version */
+  id: string
+  /** Stable id across versions */
+  entryId: string
+  version: number
+  status: 'active' | 'superseded' | 'void'
+  market: string
+  category: string
+  categoryLabel: string
+  periodStart: ISODate
+  periodEnd: ISODate
+  /** Positive = charged, negative = credit */
+  amount: number
+  currency: string
+  referenceType: 'order' | 'sku' | 'asin' | 'settlement' | 'other' | null
+  reference: string | null
+  notes: string | null
+  sourceDescription: string | null
+  changeReason: string | null
+  createdBy: string
+  createdAt: ISODateTime
+  updatedAt: ISODateTime
+  coveredByAsinFacts: boolean
+}
+
+/** GET /data-feeder/fees → */
+export type FeesResponse = Paginated<AmazonFeeEntry> & {
+  totals: Array<{ currency: string; total: number; count: number }>
+}
+
+/** POST /data-feeder/fees, PUT /data-feeder/fees/:entryId (reason required on PUT) */
+export interface SaveFeeRequest {
+  market: string
+  category: string
+  periodStart: ISODate
+  periodEnd: ISODate
+  amount: number
+  currency: string
+  referenceType?: AmazonFeeEntry['referenceType']
+  reference?: string | null
+  notes?: string | null
+  sourceDescription?: string | null
+  /** Record it even though an identical entry exists (otherwise 409) */
+  confirmDuplicate?: boolean
+  reason?: string
+}
+
+/** GET /data-feeder/fees/:entryId → */
+export interface FeeHistoryResponse {
+  entryId: string
+  versions: AmazonFeeEntry[]
+  audit: AuditEntry[]
+}

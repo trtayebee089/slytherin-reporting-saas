@@ -99,6 +99,13 @@ return [
             'expire' => 60,
             'throttle' => 60,
         ],
+        // Invitations (set first password): same token table, longer validity, invited users only
+        'invites' => [
+            'provider' => 'users',
+            'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
+            'expire' => (int) env('AUTH_INVITE_EXPIRE_MINUTES', 60 * 72),
+            'throttle' => 60,
+        ],
     ],
 
     /*

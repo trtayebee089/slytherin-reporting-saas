@@ -42,7 +42,39 @@ export function useApi() {
       api<T>(path, { method: 'PUT', body, query }),
     patch: <T>(path: string, body?: object, query?: Query) =>
       api<T>(path, { method: 'PATCH', body, query }),
+    /** Multipart upload (FormData); the browser sets the boundary header */
+    upload: <T>(path: string, form: FormData, query?: Query) =>
+      api<T>(path, { method: 'POST', body: form, query }),
+    /**
+     * Authenticated file download: links cannot carry the bearer token, so the file is fetched as
+     * a blob and saved through a temporary object URL.
+     */
+    async download(path: string, filename: string, query?: Query) {
+      const blob = await api<Blob>(path, { method: 'GET', query, responseType: 'blob' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    },
   }
+}
+
+/** Message and field errors from an API error (Laravel `{message, errors}` or the mock's h3 `{data}`) */
+export function apiError(e: unknown): { message: string; fields: Record<string, string> } {
+  const data = (
+    e as {
+      data?: { message?: unknown; errors?: unknown; data?: { message?: unknown; errors?: unknown } }
+    }
+  ).data
+  const body = data?.errors || data?.message ? data : data?.data
+  const fields: Record<string, string> = {}
+  for (const [k, v] of Object.entries((body?.errors as Record<string, string[] | string>) ?? {})) {
+    fields[k] = Array.isArray(v) ? (v[0] ?? '') : String(v)
+  }
+  const message = typeof body?.message === 'string' ? body.message : friendlyError(e)
+  return { message, fields }
 }
 
 /** Remove empty values and sort keys so equal queries produce equal cache keys */

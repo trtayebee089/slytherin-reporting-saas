@@ -12,6 +12,9 @@ const { data, pending, error, refresh } = useProfit()
 const currency = computed(() => data.value?.period.currency ?? 'USD')
 const step = (key: string) => data.value?.waterfall.find((w) => w.key === key)?.value ?? 0
 const isEmpty = computed(() => !!data.value && step('revenue') === 0)
+const canFeed = useCan('feeder.cogs')
+/** Units sold without any COGS (no cost in the Data Feeder and none reported by the source) */
+const missingCogs = computed(() => data.value?.cogsCoverage?.missingUnits ?? 0)
 
 /** Headline tiles: each cost bucket as a share of revenue */
 const tiles = computed(() => {
@@ -83,6 +86,25 @@ const sort = ref('contributionMargin:desc')
 <template>
   <div class="flex flex-col gap-6">
     <PageHeader title="Profit" :subtitle="periodLabel" />
+
+    <UAlert
+      v-if="missingCogs"
+      color="warning"
+      variant="subtle"
+      icon="i-lucide-triangle-alert"
+      :title="`${formatNumber(missingCogs)} units sold have no cost of goods`"
+      :description="`COGS for ${data!.cogsCoverage.missingAsins.length} products is missing and counted as 0, so margin is overstated: ${data!.cogsCoverage.missingAsins.slice(0, 5).join(', ')}${data!.cogsCoverage.missingAsins.length > 5 ? '…' : ''}`"
+    >
+      <template v-if="canFeed" #actions>
+        <UButton
+          size="xs"
+          color="warning"
+          variant="outline"
+          label="Set costs"
+          to="/data-feeder/cogs?status=unconfigured"
+        />
+      </template>
+    </UAlert>
 
     <div v-if="error && !data" class="card">
       <ErrorState :message="friendlyError(error)" :retrying="pending" @retry="refresh()" />
