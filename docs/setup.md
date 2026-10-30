@@ -67,14 +67,16 @@ php artisan key:generate
 
 Edit `.env`:
 
-| Variable                                      | Local value                                                                |
-| --------------------------------------------- | -------------------------------------------------------------------------- |
-| `DB_DATABASE` / `DB_USERNAME` / `DB_PASSWORD` | `zonalytics` and your MySQL user (XAMPP default: `root`, empty password)   |
-| `APP_URL`                                     | `http://127.0.0.1:8001`                                                    |
-| `CORS_ALLOWED_ORIGINS`                        | every front-end origin, e.g. `http://localhost:3000,http://127.0.0.1:3000` |
-| `PASSWORD_RESET_URL`                          | `http://localhost:3000/reset-password`                                     |
-| `MAIL_MAILER`                                 | `log` (reset and invitation emails land in `storage/logs/laravel.log`)     |
-| `SEED_DEMO_DATA`                              | `true` to load demo clients and metrics (local only)                       |
+| Variable                                      | Local value                                                                 |
+| --------------------------------------------- | --------------------------------------------------------------------------- |
+| `DB_DATABASE` / `DB_USERNAME` / `DB_PASSWORD` | `zonalytics` and your MySQL user (XAMPP default: `root`, empty password)    |
+| `APP_URL`                                     | `http://127.0.0.1:8001`                                                     |
+| `CORS_ALLOWED_ORIGINS`                        | every front-end origin, e.g. `http://localhost:3000,http://127.0.0.1:3000`  |
+| `PASSWORD_RESET_URL`                          | `http://localhost:3000/reset-password`                                      |
+| `MAIL_MAILER`                                 | `log` (reset and invitation emails land in `storage/logs/laravel.log`)      |
+| `SEED_DEMO_DATA`                              | `true` to load demo clients and metrics (local only)                        |
+| `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_ROWS`    | Data Feeder upload limits (defaults 20 MB, 100,000 rows)                    |
+| `AUTH_INVITE_EXPIRE_MINUTES`                  | Invitation link lifetime (default 4320 = 72 h); password resets stay 60 min |
 
 Migrate and seed:
 
@@ -82,6 +84,9 @@ Migrate and seed:
 php artisan migrate --seed                 # reference data (+ demo data if SEED_DEMO_DATA=true)
 php artisan migrate:fresh --seed           # rebuild from scratch (drops every table)
 ```
+
+Updating an existing database (for example to add the Data Feeder tables) only needs the
+additive `php artisan migrate`; it does not touch existing data.
 
 The demo seed loads three fictional clients with about three years of synthetic daily metrics,
 90 days of campaign detail, inventory, goals, workspace content and 9 demo users. It takes a few
@@ -137,6 +142,7 @@ vendor/bin/pint --test                   # code style
 cd saas/frontend
 corepack pnpm lint
 corepack pnpm typecheck
+corepack pnpm test                       # Vitest unit tests (CSV safety, mock CSV parser)
 corepack pnpm build                      # production build in .output/
 corepack pnpm preview                    # serve the build
 ```

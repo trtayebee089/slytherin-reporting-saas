@@ -4,7 +4,7 @@ import type { AlertRule } from '~/types/api'
 import type { DataColumn } from '~/utils/table'
 
 const toast = useToast()
-const canManage = useCan('alerts.manage')
+const canManage = useCan('alerts.rules')
 const { data, pending, error, refresh } = useAlertRules()
 const { saveRule } = useAlertActions()
 

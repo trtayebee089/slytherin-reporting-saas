@@ -103,6 +103,17 @@ export const NAVIGATION: NavGroup[] = [
     ],
   },
   {
+    label: 'Data',
+    items: [
+      {
+        label: 'Data Feeder',
+        icon: 'i-lucide-database-zap',
+        to: '/data-feeder',
+        permission: 'feeder.view',
+      },
+    ],
+  },
+  {
     label: 'Admin',
     items: [
       {

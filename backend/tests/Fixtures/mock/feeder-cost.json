@@ -1,0 +1,17 @@
+{
+ "id": "108",
+ "marketplace": "US",
+ "unitCost": 8,
+ "currency": "USD",
+ "effectiveFrom": "2026-01-01",
+ "supplierCost": 6,
+ "notes": "n",
+ "reference": "PO-1",
+ "source": "manual",
+ "importBatchId": null,
+ "createdBy": "Demo User",
+ "createdAt": "2026-10-29T12:24:18.434Z",
+ "supersededAt": null,
+ "changeReason": null,
+ "active": true
+}

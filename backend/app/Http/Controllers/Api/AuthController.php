@@ -33,8 +33,11 @@ class AuthController extends Controller
 
         $user = User::query()->where('email', Str::lower($data['email']))->first();
 
-        // Same message for unknown email and wrong password: no account enumeration
-        if (! $user || ! $user->password || ! Hash::check($data['password'], $user->password)) {
+        // Same message and (by hashing anyway) similar timing for unknown email and wrong password,
+        // so responses do not reveal which accounts exist
+        $hash = $user?->password ?? self::dummyHash();
+        $valid = Hash::check($data['password'], $hash) && $user?->password;
+        if (! $valid) {
             RateLimiter::hit($key, 60);
             throw ValidationException::withMessages(['email' => 'These credentials do not match our records.']);
         }
@@ -59,6 +62,13 @@ class AuthController extends Controller
             'expiresIn' => $minutes * 60,
             'user' => new AuthUserResource($user),
         ]);
+    }
+
+    private static function dummyHash(): string
+    {
+        static $hash = null;
+
+        return $hash ??= Hash::make('timing-equaliser-'.config('app.key'));
     }
 
     /** GET /auth/me → AuthUser */

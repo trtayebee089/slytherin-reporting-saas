@@ -7,6 +7,8 @@ strict client (tenant) isolation and MySQL persistence.
 - Setup and commands: [../docs/setup.md](../docs/setup.md)
 - Architecture, auth model, tenancy, data model: [../docs/architecture.md](../docs/architecture.md)
 - Every endpoint and its status: [../docs/api-contract.md](../docs/api-contract.md)
+- Data Feeder (imports, COGS, fees): [../docs/data-feeder.md](../docs/data-feeder.md)
+- Audit findings and remaining risks: [../docs/audit-2026-10-29.md](../docs/audit-2026-10-29.md)
 
 ```powershell
 composer install
@@ -31,3 +33,6 @@ Where things live:
 | `app/Actions/EvaluateAlerts.php`  | Alert rule engine (`php artisan alerts:evaluate`)                                           |
 | `database/seeders/DemoSeeder.php` | Local-only synthetic demo data                                                              |
 | `tests/Feature/MockContractTest.php` | Real responses vs captured mock responses                                                |
+| `config/data_feeder.php`          | Import types, source aliases, markets, fee categories, upload limits                       |
+| `app/Services/DataFeeder`         | `ImportService` (upload → preview → confirm), `CostService` (effective-dated COGS), `FeeService`, `AuditLogger` |
+| `app/Support/Import`              | `UploadInspector` (file safety), `SheetReader` (OpenSpout), `ValueParser` (strict parsing)  |

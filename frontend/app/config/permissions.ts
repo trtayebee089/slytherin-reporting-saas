@@ -27,6 +27,8 @@ export const PERMISSIONS = [
   'profit.view',
   'alerts.view',
   'alerts.manage',
+  // Alert rules are agency-wide, so only roles that see every client may change them
+  'alerts.rules',
   'ask.view',
   'workspace.view',
   'settings.view',
@@ -34,6 +36,12 @@ export const PERMISSIONS = [
   'settings.clients',
   'settings.connections',
   'settings.goals',
+  // Data Feeder: view everything, prepare imports, confirm imports, edit COGS, edit fees
+  'feeder.view',
+  'feeder.import',
+  'feeder.confirm',
+  'feeder.cogs',
+  'feeder.fees',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -42,9 +50,19 @@ const ALL: readonly Permission[] = PERMISSIONS
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: ALL,
-  team_lead: ALL.filter((p) => p !== 'settings.clients'),
+  team_lead: ALL.filter((p) => !['settings.clients', 'alerts.rules'].includes(p)),
   analyst: ALL.filter(
-    (p) => !['settings.users', 'settings.clients', 'settings.goals', 'reviews.approve'].includes(p),
+    (p) =>
+      ![
+        'settings.users',
+        'settings.clients',
+        'settings.goals',
+        'reviews.approve',
+        'alerts.rules',
+        'feeder.confirm',
+        'feeder.cogs',
+        'feeder.fees',
+      ].includes(p),
   ),
   client_viewer: [
     'overview.view',

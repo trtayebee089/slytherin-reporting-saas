@@ -35,6 +35,9 @@ final class ReportQuery
 
     public readonly Scope $scope;
 
+    /** True when a comparison was asked for but its window starts before the first loaded data day */
+    public bool $comparisonUnavailable = false;
+
     /** @var array{key: string, dir: 'asc'|'desc'}|null */
     public readonly ?array $sort;
 
@@ -47,6 +50,7 @@ final class ReportQuery
         public readonly string $anchor,
         public readonly int $page = 1,
         public readonly int $pageSize = 25,
+        public readonly ?string $dataStart = null,
     ) {
         $this->catalog = new Catalog($client);
         $clientMps = $client->marketplaceCodes();
@@ -61,7 +65,7 @@ final class ReportQuery
             : Period::resolve('biweek', $anchor);
         $this->preset = Period::inferPreset($this->current);
         $this->compare = $raw['compare'] ?? 'previous';
-        $this->comparison = Period::comparison($this->current, $this->compare, $this->preset);
+        $this->comparison = $this->completeComparison(Period::comparison($this->current, $this->compare, $this->preset));
         $this->lastYear = Period::lastYear($this->current, $this->preset);
 
         $this->productIds = $this->catalog->resolveAsins($raw['asin'] ?? null);
@@ -82,9 +86,25 @@ final class ReportQuery
         if ($this->preset !== 'month') {
             $this->current = Period::resolve('month', $this->anchor);
             $this->preset = 'month';
-            $this->comparison = Period::comparison($this->current, $this->compare, 'month');
+            $this->comparison = $this->completeComparison(Period::comparison($this->current, $this->compare, 'month'));
             $this->lastYear = Period::lastYear($this->current, 'month');
         }
+    }
+
+    /**
+     * A comparison window that starts before the client's first loaded day would compare against
+     * a partial baseline, so it is treated as unavailable (previous/change come back null).
+     */
+    private function completeComparison(?DateRange $range): ?DateRange
+    {
+        $this->comparisonUnavailable = false;
+        if ($range && $this->dataStart !== null && $range->from < $this->dataStart) {
+            $this->comparisonUnavailable = true;
+
+            return null;
+        }
+
+        return $range;
     }
 
     /** Previous period of the same length; used when compare=none still needs a baseline. */

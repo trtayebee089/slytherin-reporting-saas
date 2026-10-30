@@ -73,12 +73,15 @@ class ReportRequest extends ClientScopedRequest
         $client = $this->client();
         $data = $this->validated();
 
+        $freshness = app(DataFreshness::class);
+
         return $this->report = new ReportQuery(
             $client,
             $data,
-            app(DataFreshness::class)->anchor($client),
+            $freshness->anchor($client),
             (int) ($data['page'] ?? 1),
             (int) ($data['pageSize'] ?? $defaultPageSize),
+            $freshness->firstDate($client),
         );
     }
 }

@@ -33,8 +33,8 @@ saas/
 │   │   ├── Http/          Controllers/Api, Requests (validation), Resources, Middleware
 │   │   ├── Models/
 │   │   ├── Policies/      UserPolicy
-│   │   ├── Services/      Reporting/*, Collaboration/*, Settings, Meta
-│   │   └── Support/       Reporting (Period, Facts, MetricsRepository, ReportQuery…), Tenancy, HtmlSanitizer
+│   │   ├── Services/      Reporting/*, Collaboration/*, DataFeeder/*, Settings, Meta
+│   │   └── Support/       Reporting (Period, Facts, MetricsRepository, ReportQuery…), Import, Tenancy, HtmlSanitizer, CsvWriter
 │   ├── database/          migrations, seeders (reference + local-only demo data)
 │   ├── routes/api.php     all endpoints
 │   └── tests/             PHPUnit (unit + feature + mock-vs-real contract)
@@ -89,8 +89,8 @@ demo users. The sign-in password for the demo users is `DemoSeeder::PASSWORD` in
 ## Tests
 
 ```bash
-cd saas/backend && php artisan test                    # 99 PHPUnit tests (needs the zonalytics_test database)
-cd saas/frontend && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm build
+cd saas/backend && php artisan test                    # PHPUnit (needs the zonalytics_test database)
+cd saas/frontend && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test && corepack pnpm build
 ```
 
 ## Status
@@ -101,3 +101,10 @@ implemented and 1 is blocked on integration credentials (details in
 or AI integrations yet. Real persisted data comes from whatever is loaded into the database;
 locally that is the demo seeder. See "Integration workstreams" in
 [docs/architecture.md](docs/architecture.md).
+
+**Data Feeder** (sidebar → Data): upload Scale Insights, Sellerboard or other CSV/XLSX
+exports with a preview-then-confirm workflow, maintain effective-dated product COGS (used by
+Profit) and record Amazon fees an export leaves out, with full import history and audit trail.
+Exported-file ingestion and manual entry only; no live Sellerboard or Scale Insights connection.
+See [docs/data-feeder.md](docs/data-feeder.md). Security and reporting audit findings:
+[docs/audit-2026-10-29.md](docs/audit-2026-10-29.md).

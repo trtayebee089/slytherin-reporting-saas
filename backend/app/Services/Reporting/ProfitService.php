@@ -60,6 +60,7 @@ class ProfitService
             'waterfall' => array_map(fn ($s) => ['key' => $s[0], 'label' => $s[1], 'value' => round($s[2], 2), 'kind' => $s[3]], $steps),
             'marginPct' => Calc::metric(Facts::margin($t), $tp ? Facts::margin($tp) : null, 4),
             'rows' => Calc::sortRows($rows, $q->sort, 'revenue'),
+            'cogsCoverage' => $this->metrics->cogsCoverage($q->scope, $q->current),
         ];
     }
 }

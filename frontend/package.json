@@ -12,6 +12,7 @@
     "typecheck": "nuxt typecheck",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
+    "test": "vitest run",
     "format": "prettier --write ."
   },
   "dependencies": {
@@ -36,6 +37,7 @@
     "eslint-config-prettier": "^10.1.8",
     "prettier": "^3.9.10",
     "typescript": "^6.0.3",
+    "vitest": "^3.2.7",
     "vue-tsc": "^3.3.13"
   }
 }

@@ -22,6 +22,8 @@ enum Permission: string
     case ProfitView = 'profit.view';
     case AlertsView = 'alerts.view';
     case AlertsManage = 'alerts.manage';
+    // Alert rules are agency-wide: only roles that can see every client may change them
+    case AlertsRules = 'alerts.rules';
     case AskView = 'ask.view';
     case WorkspaceView = 'workspace.view';
     case SettingsView = 'settings.view';
@@ -29,6 +31,12 @@ enum Permission: string
     case SettingsClients = 'settings.clients';
     case SettingsConnections = 'settings.connections';
     case SettingsGoals = 'settings.goals';
+    // Data Feeder
+    case FeederView = 'feeder.view';
+    case FeederImport = 'feeder.import';
+    case FeederConfirm = 'feeder.confirm';
+    case FeederCogs = 'feeder.cogs';
+    case FeederFees = 'feeder.fees';
 
     // Server-only
     case ProductsNotes = 'products.notes';

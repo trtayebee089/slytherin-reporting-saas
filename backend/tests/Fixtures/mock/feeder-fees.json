@@ -1,0 +1,36 @@
+{
+ "items": [
+  {
+   "id": "106",
+   "entryId": "104",
+   "version": 2,
+   "status": "active",
+   "market": "US",
+   "category": "awd_storage_fee",
+   "categoryLabel": "AWD storage fee",
+   "periodStart": "2026-10-08",
+   "periodEnd": "2026-10-21",
+   "amount": 125,
+   "currency": "USD",
+   "referenceType": "settlement",
+   "reference": "S-1",
+   "notes": "n",
+   "sourceDescription": "s",
+   "changeReason": "Invoice",
+   "createdBy": "Demo User",
+   "createdAt": "2026-10-29T12:24:17.971Z",
+   "updatedAt": "2026-10-29T12:24:17.971Z",
+   "coveredByAsinFacts": false
+  }
+ ],
+ "total": 1,
+ "page": 1,
+ "pageSize": 50,
+ "totals": [
+  {
+   "currency": "USD",
+   "total": 125,
+   "count": 1
+  }
+ ]
+}
