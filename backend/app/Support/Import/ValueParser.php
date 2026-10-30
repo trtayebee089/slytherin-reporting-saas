@@ -13,7 +13,8 @@ use InvalidArgumentException;
  * - money: "1234.56", "1,234.56", "$1,234.56", "(12.50)", "-12.5"; a comma is only accepted as a
  *   thousands separator ("1,234"), never as a decimal comma ("12,5" is rejected as ambiguous);
  * - integers: whole numbers only;
- * - dates: Excel dates, YYYY-MM-DD (time ignored) or DD.MM.YYYY; slash dates are ambiguous
+ * - dates: Excel dates, YYYY-MM-DD (time ignored), DD.MM.YYYY or with a month name
+ *   (01-Jun-25, 1 Jun 2025, Jun 1, 2025; two-digit years are 20YY); slash dates are ambiguous
  *   between US and European order unless the batch states the format;
  * - empty cells are null (missing), an explicit 0 stays 0.
  */
@@ -114,6 +115,13 @@ final class ValueParser
         if (preg_match('/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/', $s, $m)) {
             return self::checked((int) $m[3], (int) $m[2], (int) $m[1], $s);
         }
+        // Month names are unambiguous: 01-Jun-25, 1 Jun 2025, Jun 1, 2025 (two-digit years are 20YY)
+        if (preg_match('/^(\d{1,2})[- ]([A-Za-z]{3,9})[- ,]+(\d{2}|\d{4})$/', $s, $m)) {
+            return self::checked(self::year($m[3]), self::month($m[2], $s), (int) $m[1], $s);
+        }
+        if (preg_match('/^([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})$/', $s, $m)) {
+            return self::checked((int) $m[3], self::month($m[1], $s), (int) $m[2], $s);
+        }
         if (preg_match('/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/', $s, $m)) {
             return match ($format) {
                 'm/d/Y' => self::checked((int) $m[3], (int) $m[1], (int) $m[2], $s),
@@ -122,6 +130,23 @@ final class ValueParser
             };
         }
         throw new InvalidArgumentException("\"$s\" is not a recognised date (use YYYY-MM-DD)");
+    }
+
+    private static function year(string $y): int
+    {
+        return strlen($y) === 2 ? 2000 + (int) $y : (int) $y;
+    }
+
+    private static function month(string $name, string $raw): int
+    {
+        $months = ['jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'may' => 5, 'jun' => 6, 'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12];
+        $key = strtolower(substr($name, 0, 3));
+        $full = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december', 'sept'];
+        if (! isset($months[$key]) || (strlen($name) > 3 && ! in_array(strtolower($name), $full, true))) {
+            throw new InvalidArgumentException("\"$raw\" is not a recognised date (use YYYY-MM-DD)");
+        }
+
+        return $months[$key];
     }
 
     private static function checked(int $y, int $m, int $d, string $raw): string

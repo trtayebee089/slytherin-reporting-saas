@@ -66,13 +66,13 @@ stored) can be retried; committed imports cannot.
 
 ### Value rules
 
-| Type        | Accepted                                                                       | Rejected                                                                                           |
-| ----------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Money       | `1234.56`, `1,234.56`, `$1,234.50`, `(12.50)`, `-12`, `CA$7`, `12 EUR`         | `12,5` (decimal comma is ambiguous), two signs, text                                               |
-| Integer     | whole numbers, thousands separators                                            | fractions                                                                                          |
-| Date        | Excel dates, `YYYY-MM-DD` (time ignored), `DD.MM.YYYY`                         | `03/04/2026` unless the batch date format says US or European; impossible dates; years before 2000 |
-| Currency    | USD, CAD, MXN, BRL, GBP, EUR, SEK, PLN, TRY, AED, SAR, EGP, INR, JPY, SGD, AUD | anything else                                                                                      |
-| Marketplace | codes (`US`, `DE`, …) or names (`Germany (EUR)`, `GB`)                         | unknown names                                                                                      |
+| Type        | Accepted                                                                                                                                 | Rejected                                                                                           |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Money       | `1234.56`, `1,234.56`, `$1,234.50`, `(12.50)`, `-12`, `CA$7`, `12 EUR`                                                                   | `12,5` (decimal comma is ambiguous), two signs, text                                               |
+| Integer     | whole numbers, thousands separators                                                                                                      | fractions                                                                                          |
+| Date        | Excel dates, `YYYY-MM-DD` (time ignored), `DD.MM.YYYY`, month names (`01-Jun-25`, `1 Jun 2025`, `Jun 1, 2025`; two-digit years are 20YY) | `03/04/2026` unless the batch date format says US or European; impossible dates; years before 2000 |
+| Currency    | USD, CAD, MXN, BRL, GBP, EUR, SEK, PLN, TRY, AED, SAR, EGP, INR, JPY, SGD, AUD                                                           | anything else                                                                                      |
+| Marketplace | codes (`US`, `DE`, …) or names (`Germany (EUR)`, `GB`)                                                                                   | unknown names                                                                                      |
 
 Empty cells are missing (`null`), never zero; an explicit `0` stays 0. Money is stored with four
 decimals, exactly.
@@ -83,18 +83,23 @@ decimals, exactly.
 
 Based on the audited workbook tabs `Scale Insights (US|CA|AU|UK|FR)`: a title block, the
 header on row 3, a repeated header on row 4, then one row per day for one marketplace. The
+plain CSV export (`BI-WEEKLY REPORT - … - Scale Insights (US).csv`: header on row 1, 38 columns,
+dates like `01-Jun-25`) maps the same way: 23 columns map and the other 15 are ignored. The
 header row is detected automatically.
 
-| Canonical field                                                                                                       | Required | Recognised headers                                                      |
-| --------------------------------------------------------------------------------------------------------------------- | :------: | ----------------------------------------------------------------------- |
-| date                                                                                                                  |    ✓     | Start Date, Date, Day (End Date must equal it)                          |
-| sales, units                                                                                                          |    ✓     | Sales; Units                                                            |
-| ppc_cost, ppc_sales, ppc_orders, ppc_units, ppc_impressions, ppc_clicks                                               |    ✓     | PPC Cost, PPC Sales, PPC Orders, PPC Units, PPC Impressions, PPC Clicks |
-| orders, sessions, refund_units, refund_cost, promotion_value, referral_fees, fulfillment_fees, cost_of_goods, profits |    –     | same names                                                              |
+| Canonical field                                                                                              | Required | Recognised headers                                                      |
+| ------------------------------------------------------------------------------------------------------------ | :------: | ----------------------------------------------------------------------- |
+| date                                                                                                         |    ✓     | Start Date, Date, Day (End Date must equal it)                          |
+| sales, units                                                                                                 |    ✓     | Sales; Units                                                            |
+| ppc_cost, ppc_sales, ppc_orders, ppc_units, ppc_impressions, ppc_clicks                                      |    ✓     | PPC Cost, PPC Sales, PPC Orders, PPC Units, PPC Impressions, PPC Clicks |
+| orders, sessions, refund_units, refund_cost, promotion_value, referral_fees, fulfillment_fees, cost_of_goods |    –     | same names                                                              |
+| vat, recoverable_vat_on_fees, promotions (count)                                                             |    –     | VAT, Recoverable VAT on Fees, Promotions                                |
+| payout, profits (reference only, as exported; never used as inputs)                                          |    –     | Payout, Profits                                                         |
 
-Ignored (calculated by the source): ROI, Margin, Refund/Unit, Unit Session %, PPC Sales %,
-Conversions, Payout, VAT columns, Organic Orders/Units. Natural key:
-client + source + marketplace + date.
+Ignored (ratios and splits the source calculates; the dashboard recomputes them from the totals):
+ROI, Margin, Refund/Unit, Organic Orders, Organic Units, Conversions, Unit Session %, PPC Sales %,
+Cost Per Click, PPC Conversions, ACOS, TACOS, CTR, PPC Cost Per Order, Avg Sales Price, PPC Data.
+Natural key: client + source + marketplace + date.
 
 ### Sellerboard → marketplace period totals (`marketplace_period_metrics`)
 

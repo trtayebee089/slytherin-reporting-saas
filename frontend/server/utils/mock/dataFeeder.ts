@@ -47,7 +47,17 @@ export const META: DataFeederMeta = {
         F('ppc_clicks', 'PPC clicks', 'integer', true),
         F('orders', 'Orders', 'integer', false),
         F('sessions', 'Sessions', 'integer', false),
+        F('refund_units', 'Refund units', 'integer', false),
         F('refund_cost', 'Refund cost', 'money', false),
+        F('promotion_value', 'Promotion value', 'money', false),
+        F('referral_fees', 'Referral fees', 'money', false),
+        F('fulfillment_fees', 'Fulfillment fees', 'money', false),
+        F('cost_of_goods', 'Cost of goods', 'money', false),
+        F('vat', 'VAT', 'money', false),
+        F('recoverable_vat_on_fees', 'Recoverable VAT on fees', 'money', false),
+        F('promotions', 'Promotions (count)', 'integer', false),
+        F('payout', 'Payout (as exported)', 'money', false),
+        F('profits', 'Profit (as exported)', 'money', false),
       ],
     },
     {
@@ -162,7 +172,17 @@ const ALIASES: Record<string, string[]> = {
   ppc_clicks: ['ppc clicks', 'clicks'],
   orders: ['orders'],
   sessions: ['sessions'],
+  refund_units: ['refund units'],
   refund_cost: ['refund cost'],
+  promotion_value: ['promotion value'],
+  referral_fees: ['referral fees'],
+  fulfillment_fees: ['fulfillment fees', 'fba fees'],
+  cost_of_goods: ['cost of goods', 'cogs'],
+  vat: ['vat'],
+  recoverable_vat_on_fees: ['recoverable vat on fees'],
+  promotions: ['promotions'],
+  payout: ['payout'],
+  profits: ['profits', 'profit'],
   market: ['marketplace', 'market', 'country'],
   currency: ['currency'],
   period_start: ['period start'],
@@ -174,6 +194,43 @@ const ALIASES: Record<string, string[]> = {
   marketplace: ['marketplace'],
   unit_cost: ['unit cost', 'cogs', 'cost'],
   effective_from: ['effective from', 'effective date'],
+}
+
+// Calculated Scale Insights columns (mirrors config/data_feeder.php "ignored")
+const IGNORED = new Set(
+  [
+    'ROI',
+    'Margin',
+    'Refund/Unit',
+    'Organic Orders',
+    'Organic Units',
+    'Conversions',
+    'Unit Session %',
+    'PPC Sales %',
+    'Cost Per Click',
+    'PPC Conversions',
+    'ACOS',
+    'TACOS',
+    'CTR',
+    'PPC Cost Per Order',
+    'Avg Sales Price',
+    'PPC Data',
+  ].map((h) => h.toLowerCase()),
+)
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/** YYYY-MM-DD, DD.MM.YYYY or DD-Mon-YY(YY) → ISO date, or null (mirrors ValueParser::date) */
+function mockDate(raw: string): string | null {
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw)
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`
+  m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(raw)
+  if (m) return `${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}`
+  m = /^(\d{1,2})[- ]([A-Za-z]{3,9})[- ,]+(\d{2}|\d{4})$/.exec(raw)
+  const month = m ? MONTHS.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1 : 0
+  if (!m || !month) return null
+  const year = m[3]!.length === 2 ? `20${m[3]}` : m[3]
+  return `${year}-${String(month).padStart(2, '0')}-${m[1]!.padStart(2, '0')}`
 }
 
 interface MockBatch extends ImportBatchDetail {
@@ -327,7 +384,7 @@ export function createBatch(input: {
       index,
       header: h,
       field,
-      status: field ? 'mapped' : h === 'ROI' ? 'ignored' : 'unmapped',
+      status: field ? 'mapped' : IGNORED.has(h.trim().toLowerCase()) ? 'ignored' : 'unmapped',
     } as ImportBatchDetail['columns'][number]
   })
   const allRows = parsed.slice(1).map((cells, i) => ({ row: i + 2, cells }))
@@ -459,8 +516,10 @@ export function previewBatch(
         !/^-?[\d,]*\.?\d+$/.test(raw.replace(/[$£€]/g, ''))
       ) {
         problems.push(`${f.label}: is not a number`)
-      } else if (f.type === 'date' && !/^\d{4}-\d{2}-\d{2}/.test(raw)) {
-        problems.push(`${f.label}: "${raw}" is not a recognised date (use YYYY-MM-DD)`)
+      } else if (f.type === 'date') {
+        const iso = mockDate(raw)
+        if (iso) values[f.key] = iso
+        else problems.push(`${f.label}: "${raw}" is not a recognised date (use YYYY-MM-DD)`)
       } else values[f.key] = raw
     }
     const key = JSON.stringify([

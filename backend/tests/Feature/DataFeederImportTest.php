@@ -89,6 +89,40 @@ class DataFeederImportTest extends ApiTestCase
         $this->assertDatabaseHas('audit_events', ['event' => 'import.confirmed', 'subject_id' => $id]);
     }
 
+    public function test_full_scale_insights_csv_maps_every_raw_column_and_ignores_calculated_ones(): void
+    {
+        // Same 38 columns and value formats as a real Scale Insights daily CSV export (synthetic numbers)
+        $header = 'Referral Fees,Fulfillment Fees,Cost of Goods,Payout,Profits,ROI,Margin,Recoverable VAT on Fees,Start Date,End Date,Sales,Refund Units,Refund/Unit,Refund Cost,PPC Cost,Promotion Value,VAT,Orders,Units,Organic Orders,Organic Units,Sessions,Conversions,Unit Session %,PPC Sales %,PPC Orders,PPC Units,PPC Sales,PPC Impressions,PPC Clicks,Cost Per Click,PPC Conversions,ACOS,TACOS,CTR,PPC Cost Per Order,Promotions,Avg Sales Price';
+        $rows = [
+            '250.50,190.25,450.00,900.75,450.75,100.17%,25.00%,,01-Jun-25,01-Jun-25,1800.00,2,1.00%,30.00,320.00,15.00,,30,32,10,10,450,6.67%,7.11%,80.00%,20,22,1440.00,30000,300,1.07,6.67%,22.22%,17.78%,1.00%,16.00,3,56.25',
+            '260.00,200.00,460.00,910.00,450.00,97.83%,24.00%,,02-Jun-25,02-Jun-25,1875.50,0,0.00%,0.00,330.00,0.00,,31,33,11,11,460,6.74%,7.17%,79.00%,20,22,1481.65,31000,310,1.06,6.45%,22.27%,17.60%,1.00%,16.50,0,56.83',
+        ];
+        $res = $this->upload($this->analyst, $this->csvFile($header."\n".implode("\n", $rows)."\n", 'scale-us.csv'), ['market' => 'US'])->assertCreated();
+
+        $fields = collect($res->json('fields'))->keyBy('key');
+        $unmappedFields = $fields->filter(fn ($f) => $f['column'] === null)->keys()->all();
+        $this->assertSame([], $unmappedFields, 'every daily field has a column in the export');
+        $statuses = collect($res->json('columns'))->groupBy('status')->map->pluck('header');
+        $this->assertCount(23, $statuses['mapped']);
+        $this->assertCount(15, $statuses['ignored']);
+        $this->assertFalse($statuses->has('unmapped'), 'unmapped: '.json_encode($statuses['unmapped'] ?? []));
+        $this->assertContains('ACOS', $statuses['ignored']->all());
+        $this->assertContains('Organic Orders', $statuses['ignored']->all());
+
+        $id = $res->json('id');
+        $preview = $this->as($this->analyst)->postJson("/api/data-feeder/imports/$id/preview?client=acme", [])->assertOk()
+            ->assertJsonPath('counts.total', 2)->assertJsonPath('counts.valid', 2);
+        $this->as($this->lead)->postJson("/api/data-feeder/imports/$id/confirm?client=acme", ['previewHash' => $preview->json('previewHash')])
+            ->assertOk()->assertJsonPath('counts.imported', 2);
+
+        $this->assertDatabaseHas('marketplace_daily_metrics', [
+            'client_id' => $this->client->id, 'date' => '2025-06-01', 'sales' => '1800.0000', 'refund_units' => 2,
+            'referral_fees' => '250.5000', 'fulfillment_fees' => '190.2500', 'cost_of_goods' => '450.0000',
+            'payout' => '900.7500', 'profits' => '450.7500', 'promotions' => 3, 'vat' => null, 'recoverable_vat_on_fees' => null,
+            'ppc_impressions' => 30000, 'sessions' => 450,
+        ]);
+    }
+
     public function test_overlapping_reimport_skips_identical_rows_and_never_overwrites_conflicts(): void
     {
         $first = $this->upload($this->lead, $this->scale([['date' => '2026-10-01', 'sales' => 100], ['date' => '2026-10-02', 'sales' => 200]]), ['market' => 'US'])->json('id');

@@ -50,10 +50,20 @@ return [
                 'referral_fees' => $money + ['required' => false, 'label' => 'Referral fees', 'aliases' => ['Referral Fees']],
                 'fulfillment_fees' => $money + ['required' => false, 'label' => 'Fulfillment fees', 'aliases' => ['Fulfillment Fees', 'FBA Fees']],
                 'cost_of_goods' => $money + ['required' => false, 'label' => 'Cost of goods', 'aliases' => ['Cost of Goods', 'COGS']],
+                'vat' => $money + ['required' => false, 'label' => 'VAT', 'aliases' => ['VAT']],
+                'recoverable_vat_on_fees' => $money + ['required' => false, 'label' => 'Recoverable VAT on fees', 'aliases' => ['Recoverable VAT on Fees']],
+                'promotions' => $int + ['required' => false, 'label' => 'Promotions (count)', 'aliases' => ['Promotions']],
+                // Reference values: Scale Insights derives them (Payout = sales − fees − refunds − PPC − promotions;
+                // Profits = Payout − COGS). Kept as exported for reconciliation, never used as inputs.
+                'payout' => $money + ['required' => false, 'label' => 'Payout (as exported)', 'aliases' => ['Payout']],
                 'profits' => $money + ['required' => false, 'label' => 'Profit (as exported)', 'aliases' => ['Profits', 'Profit']],
             ],
-            // Columns the source calculates; never imported as facts
-            'ignored' => ['Refund/Unit', 'ROI', 'Margin', 'Unit Session %', 'PPC Sales %', 'Conversions', 'Payout', 'VAT', 'Recoverable VAT on Fees', 'Organic Orders', 'Organic Units', 'PPC Data'],
+            // Ratios and splits the source calculates; the dashboard recomputes them from the imported totals
+            'ignored' => [
+                'ROI', 'Margin', 'Refund/Unit', 'Organic Orders', 'Organic Units', 'Conversions', 'Unit Session %',
+                'PPC Sales %', 'Cost Per Click', 'PPC Conversions', 'ACOS', 'TACOS', 'CTR', 'PPC Cost Per Order',
+                'Avg Sales Price', 'PPC Data',
+            ],
         ],
 
         // Marketplace totals for an explicit period (Sellerboard country totals)

@@ -45,7 +45,12 @@ class ImportParsingTest extends TestCase
         $this->assertSame('2026-03-15', ValueParser::date(new DateTimeImmutable('2026-03-15 10:00')));
         $this->assertSame('2026-04-03', ValueParser::date('04/03/2026', 'm/d/Y'));
         $this->assertSame('2026-03-04', ValueParser::date('04/03/2026', 'd/m/Y'));
-        foreach (['04/03/2026', '2026-02-30', '31.13.2026', 'yesterday', '1999-12-31'] as $bad) {
+        // Month names (Scale Insights exports 01-Jun-25)
+        $this->assertSame('2025-06-01', ValueParser::date('01-Jun-25'));
+        $this->assertSame('2026-10-13', ValueParser::date('13-oct-2026'));
+        $this->assertSame('2026-09-30', ValueParser::date('30 September 2026'));
+        $this->assertSame('2026-09-30', ValueParser::date('Sep 30, 2026'));
+        foreach (['04/03/2026', '2026-02-30', '31.13.2026', 'yesterday', '1999-12-31', '31-Feb-25', '01-Foo-25', '01-Junee-25'] as $bad) {
             try {
                 ValueParser::date($bad);
                 $this->fail("accepted $bad");
