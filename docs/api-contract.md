@@ -11,7 +11,7 @@ The contract is `frontend/app/types/api.ts`. Paths below are relative to the API
 | Common filters   | `ListQuery`: `client` (required where marked _C_), `marketplace` (`ALL\|US\|UK\|CA\|AU`, case-insensitive; one the client does not sell in falls back to `ALL`), `from` and `to` (`YYYY-MM-DD`, both or neither, `to ≥ from`, at most 1,100 days; default: the latest complete Thu→Wed bi-week), `compare` (`previous\|last_year\|none`, default `previous`; a comparison window that starts before the client's first loaded day is unavailable: `period.comparison`, `previous` and `change` are `null`), `asin` (comma list; parents expand to children; ASINs outside the client match nothing). |
 | Lists            | `page` ≥ 1; `pageSize` 1–200 (default 25, alerts 50); `sort` = `field[:asc\|desc]` (letters and `_` only).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Money and ratios | Local currency for one marketplace, USD (fixed rates) for `ALL`. Ratios are fractions. Money is rounded to 2 decimals, ratios to 4, from exact SQL decimal sums.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Errors           | `{ statusCode, statusMessage, message, errors? }` (the h3 shape the mock uses), and the HTTP reason phrase carries the message. 401 unauthenticated; 403 role not allowed **or** client not accessible (unknown and forbidden clients look the same); 404 record not found in that client; 422 validation (with `errors`); 429 throttled; 501 not available yet.                                                                                                                                                                                                                                     |
+| Errors           | `{ statusCode, statusMessage, message, errors? }` (the h3 shape), and the HTTP reason phrase carries the message. 401 unauthenticated; 403 role not allowed **or** client not accessible (unknown and forbidden clients look the same); 404 record not found in that client; 422 validation (with `errors`); 429 throttled; 501 not available yet.                                                                                                                                                                                                                                                   |
 | Tenant rule _C_  | `client` is resolved against the user's clients (admins: all). Ids in paths and bodies are looked up inside that client only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Rate limits      | 240 requests/min per user; `POST /ask` 20/min; login 5 failed attempts/min per email + IP and 30/min per IP; password reset 5/min per IP; Data Feeder uploads/previews 30/min per user.                                                                                                                                                                                                                                                                                                                                                                                                              |
 
@@ -28,8 +28,9 @@ Roles: **A** admin · **TL** team lead · **AN** analyst · **CV** client viewer
 
 "Implemented" means authentication, authorization, validation, business logic, response shape
 and persistence all work and are covered by tests. It does **not** mean live Amazon data:
-analytics read whatever has been loaded into the database, which locally is the demo seeder
-until the SP-API and Ads integrations exist.
+analytics read what has been imported: marketplace-level figures come from the Data Feeder's
+imported daily totals (Scale Insights), per-ASIN figures from `daily_product_metrics`, which stays
+empty until the SP-API and Ads integrations exist.
 
 ## Endpoints
 
@@ -112,12 +113,11 @@ until the SP-API and Ads integrations exist.
 
 ### Added endpoints (not in the original 42)
 
-| Method & path                | Purpose                                                                                                              |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `POST /auth/forgot-password` | `{ email }` → always `{ ok, message }`; sends a reset link when the account exists                                   |
-| `POST /auth/reset-password`  | `{ token, email, password, password_confirmation }` → `{ ok }`; activates invited users (invitation links last 72 h) |
-
-Both have mock equivalents so mock mode keeps working.
+| Method & path                 | Purpose                                                                                                                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /auth/forgot-password`  | `{ email }` → always `{ ok, message }`; sends a reset link when the account exists                                                                                                                                      |
+| `POST /auth/reset-password`   | `{ token, email, password, password_confirmation }` → `{ ok }`; activates invited users (invitation links last 72 h)                                                                                                    |
+| `PATCH /settings/clients/:id` | `UpdateClientRequest` `{ name?, timezone?, sellerIds? }` → `Client`; admin only (`settings.clients`). Seller IDs only for the client's marketplaces, `A` + 7–19 letters/digits, upper-cased; `null` or blank clears one |
 
 ### Data Feeder (added; details in [data-feeder.md](data-feeder.md))
 
@@ -126,8 +126,7 @@ Records of other clients are "not found" (404); unknown or inaccessible clients 
 Types: `DataFeederMeta`, `ImportBatchSummary`, `ImportBatchDetail`, `ImportPreviewRequest`,
 `ImportRowsResponse`, `CogsResponse`, `CogsHistoryResponse`, `SaveCostRequest`,
 `ProductCostEntry`, `FeesResponse`, `SaveFeeRequest`, `AmazonFeeEntry`, `FeeHistoryResponse`
-in `frontend/app/types/api.ts`. All are implemented in Laravel and in the mock, persisted in MySQL,
-and shape-checked by `MockContractTest`.
+in `frontend/app/types/api.ts`. All are implemented in Laravel and persisted in MySQL.
 
 | Method & path                             | Permission       | Request                                                                                                                     | Response                  | Notes                                                                                     |
 | ----------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------- |
@@ -152,34 +151,13 @@ and shape-checked by `MockContractTest`.
 
 ### Contract changes in this round
 
-| Change                                                                | Compatible?                                                 |
-| --------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `ProfitResponse.cogsCoverage` added                                   | Yes (new field; mock returns it too)                        |
-| `PUT /alerts/rules/:id` now admin-only (`alerts.rules`)               | Narrower access; the UI hides rule editing from other roles |
-| Comparisons before the first loaded day return `null` previous/change | Values were already nullable in the contract                |
-
-## Differences between the mock and the real API
-
-| Area                    | Mock                                             | Real API                                                                                       |
-| ----------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| Sign-in                 | Any credentials, always the admin user           | Verified credentials, the user's real role and clients                                         |
-| Authorization           | None (the UI hides pages)                        | Enforced per route, per record and per client                                                  |
-| Unknown client          | Falls back to Waves RX                           | 403                                                                                            |
-| Invalid filters         | Silently defaulted or clamped                    | 422 with field errors (frontend values are always valid)                                       |
-| Unknown ASIN in `asin=` | Ignored (no filter)                              | Matches nothing (empty result)                                                                 |
-| Data                    | Generated on the fly, never stored               | Read from MySQL; writes persist                                                                |
-| Alerts                  | Random templates plus a few data-driven ones     | Only rule-driven, from data; templated compliance, review and ClickUp alerts need integrations |
-| Checklist               | Random                                           | Derived from the weekly review state                                                           |
-| Review drafts           | "AI draft" template                              | "System draft" template; comments read from the DB (no create endpoint in the contract yet)    |
-| Forecast                | Uses the generator's own seasonality             | Baseline model from history (weekday and last-year shape)                                      |
-| `/meta` freshness       | Fixed, CA one day behind                         | Latest metric date per marketplace across the user's clients                                   |
-| Connections             | Reconnect flips the status to connected          | 501 (blocked)                                                                                  |
-| Ask suggestions         | 6 (one about wasted spend, which has no handler) | 5 matching the supported intents                                                               |
-| Ids                     | `u_1`, `al_…`, `tk_1`                            | Numeric strings (`"12"`); rule ids stay client-generated                                       |
-
-`backend/tests/Feature/MockContractTest.php` checks that 28 representative responses keep the
-mock's exact keys and value types. Refresh its fixtures with
-`node tests/Fixtures/capture-mock.mjs http://localhost:3000/api/mock` after changing the contract.
+| Change                                                                                                               | Compatible?                                                 |
+| -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `ProfitResponse.cogsCoverage` added                                                                                  | Yes (new field)                                             |
+| `Client.sellerIds` added (Amazon seller ID per marketplace, nullable); optional `sellerIds` on `CreateClientRequest` | Yes (new field)                                             |
+| Mock API (`/api/mock`) and `NUXT_PUBLIC_USE_MOCKS` removed                                                           | The front end always calls the Laravel API                  |
+| `PUT /alerts/rules/:id` now admin-only (`alerts.rules`)                                                              | Narrower access; the UI hides rule editing from other roles |
+| Comparisons before the first loaded day return `null` previous/change                                                | Values were already nullable in the contract                |
 
 ## Contract items the UI uses that are not in the API yet
 

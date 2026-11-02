@@ -2,11 +2,19 @@
 
 namespace App\Support\Reporting;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Aggregates daily_product_metrics in SQL. Sums of DECIMAL columns stay exact in the database;
- * money is converted to USD (marketplaces.usd_rate) only when the scope asks for it.
+ * Aggregates daily facts in SQL. Sums of DECIMAL columns stay exact in the database; money is
+ * converted to USD (marketplaces.usd_rate) only when the scope asks for it.
+ *
+ * Two sources:
+ * - imported marketplace totals (marketplace_daily_metrics, from Data Feeder imports such as
+ *   Scale Insights) answer every marketplace-level question (totals, by day, by marketplace)
+ *   for a client that has imported any;
+ * - per-ASIN facts (daily_product_metrics) answer per-product questions, and marketplace-level
+ *   ones for clients without imports. They are never added together, which would double count.
  */
 class MetricsRepository
 {
@@ -36,6 +44,34 @@ class MetricsRepository
     ];
 
     /**
+     * Imported marketplace totals mapped onto the same facts. Exports carry no Buy Box share, ad
+     * type split (SP/SB/SD) or storage fees, so those stay 0; missing optional columns count as 0.
+     */
+    private const IMPORTED_COLUMNS = [
+        'units' => 'i.units',
+        'orders' => 'COALESCE(i.orders, 0)',
+        'sales' => 'i.sales',
+        'sessions' => 'COALESCE(i.sessions, 0)',
+        'buyBoxWeighted' => '0',
+        'adSpend' => 'i.ppc_cost',
+        'adSales' => 'i.ppc_sales',
+        'adOrders' => 'i.ppc_orders',
+        'clicks' => 'i.ppc_clicks',
+        'impressions' => 'i.ppc_impressions',
+        'spSpend' => '0',
+        'sbSpend' => '0',
+        'sdSpend' => '0',
+        'spSales' => '0',
+        'sbSales' => '0',
+        'sdSales' => '0',
+        'referralFees' => 'COALESCE(i.referral_fees, 0)',
+        'fbaFees' => 'COALESCE(i.fulfillment_fees, 0)',
+        'storage' => '0',
+        'refunds' => 'COALESCE(i.refund_cost, 0)',
+        'cogs' => 'COALESCE(i.cost_of_goods, 0)',
+    ];
+
+    /**
      * @param  'none'|'date'|'asin'|'marketplace'|'asin_marketplace'  $by
      * @return array<string, array<string, float>> bucket key => facts ('*' when $by = none)
      */
@@ -43,6 +79,9 @@ class MetricsRepository
     {
         if (! $range || ! $scope->marketplaces || $scope->productIds === []) {
             return [];
+        }
+        if ($this->useImported($scope, $by)) {
+            return $this->aggregateImported($scope, $range, $by);
         }
 
         $selects = [];
@@ -96,6 +135,79 @@ class MetricsRepository
         return $out;
     }
 
+    /** Marketplace-level questions for a client with imported totals are answered from them */
+    private function useImported(Scope $scope, string $by): bool
+    {
+        return $scope->productIds === null && in_array($by, ['none', 'date', 'marketplace'], true)
+            && $this->hasImported($scope->clientId);
+    }
+
+    /** @var array<int, bool> */
+    private array $importedKnown = [];
+
+    public function hasImported(int $clientId): bool
+    {
+        return $this->importedKnown[$clientId] ??= DB::table('marketplace_daily_metrics')->where('client_id', $clientId)->exists();
+    }
+
+    /**
+     * One row per client, market and day: when several sources imported the same day, the first
+     * source in data_feeder.daily_source_priority wins (sources are never added together).
+     */
+    private function importedQuery(Scope $scope, DateRange $range): Builder
+    {
+        $priority = config('data_feeder.daily_source_priority');
+        $list = implode(', ', array_map(fn ($s) => DB::getPdo()->quote($s), $priority));
+        // Position in the priority list; unknown sources rank last
+        $rank = fn (string $alias) => "IF(FIELD($alias.source, $list) = 0, 999, FIELD($alias.source, $list))";
+
+        return DB::table('marketplace_daily_metrics as i')
+            ->where('i.client_id', $scope->clientId)
+            ->whereIn('i.market', $scope->marketplaces)
+            ->whereBetween('i.date', [$range->from, $range->to])
+            ->whereNotExists(fn ($q) => $q->from('marketplace_daily_metrics as o')
+                ->whereColumn('o.client_id', 'i.client_id')->whereColumn('o.market', 'i.market')->whereColumn('o.date', 'i.date')
+                ->whereRaw('o.id <> i.id')
+                // A better-ranked source, or an equally ranked one imported earlier
+                ->whereRaw("({$rank('o')} < {$rank('i')} OR ({$rank('o')} = {$rank('i')} AND o.id < i.id))"));
+    }
+
+    /** @return array<string, array<string, float>> */
+    private function aggregateImported(Scope $scope, DateRange $range, string $by): array
+    {
+        $query = $this->importedQuery($scope, $range)
+            // Amounts are stored in the currency they were imported in (normally the market's)
+            ->join('marketplaces as cr', 'cr.currency', '=', 'i.currency')
+            ->join('marketplaces as mk', 'mk.code', '=', 'i.market');
+        $factor = $scope->toUsd ? ' * cr.usd_rate' : ' * cr.usd_rate / mk.usd_rate';
+
+        $selects = [];
+        foreach (self::IMPORTED_COLUMNS as $field => $expr) {
+            $money = in_array($field, Facts::MONEY, true);
+            $selects[] = sprintf('SUM(%s%s) AS `%s`', $expr, $money ? $factor : '', $field);
+        }
+        $key = match ($by) {
+            'none' => "'*'",
+            'date' => 'i.date',
+            'marketplace' => 'i.market',
+        };
+        $query->selectRaw($key.' AS bucket, '.implode(', ', $selects));
+        if ($by !== 'none') {
+            $query->groupByRaw($key);
+        }
+
+        $out = [];
+        foreach ($query->get() as $row) {
+            $facts = [];
+            foreach (Facts::FIELDS as $field) {
+                $facts[$field] = (float) ($row->{$field} ?? 0);
+            }
+            $out[substr((string) $row->bucket, 0, 10)] = $facts;
+        }
+
+        return $out;
+    }
+
     /** @var array<int, bool> */
     private array $costsKnown = [];
 
@@ -129,6 +241,15 @@ class MetricsRepository
         $empty = ['manualUnits' => 0, 'reportedUnits' => 0, 'missingUnits' => 0, 'missingAsins' => []];
         if (! $range || ! $scope->marketplaces || $scope->productIds === []) {
             return $empty;
+        }
+        if ($this->useImported($scope, 'none')) {
+            // Imported totals carry the source's own COGS; days without it are the gap
+            $r = $this->importedQuery($scope, $range)->where('i.units', '>', 0)
+                ->selectRaw('SUM(CASE WHEN COALESCE(i.cost_of_goods, 0) <> 0 THEN i.units ELSE 0 END) AS reported,'
+                    .' SUM(CASE WHEN COALESCE(i.cost_of_goods, 0) = 0 THEN i.units ELSE 0 END) AS missing')
+                ->first();
+
+            return ['manualUnits' => 0, 'reportedUnits' => (int) ($r->reported ?? 0), 'missingUnits' => (int) ($r->missing ?? 0), 'missingAsins' => []];
         }
         $cost = $this->hasCosts($scope->clientId) ? self::costSubquery() : 'NULL';
         $rows = DB::table('daily_product_metrics as m')
@@ -184,7 +305,9 @@ class MetricsRepository
     /** First date with any data for a client (null when nothing is loaded) */
     public function firstDate(int $clientId): ?string
     {
-        $d = DB::table('daily_product_metrics')->where('client_id', $clientId)->min('date');
+        $d = $this->hasImported($clientId)
+            ? DB::table('marketplace_daily_metrics')->where('client_id', $clientId)->min('date')
+            : DB::table('daily_product_metrics')->where('client_id', $clientId)->min('date');
 
         return $d ? substr((string) $d, 0, 10) : null;
     }
@@ -192,10 +315,14 @@ class MetricsRepository
     /** Latest date with data per marketplace for a client */
     public function dataThroughByMarketplace(int $clientId): array
     {
-        return DB::table('daily_product_metrics')
+        [$table, $column] = $this->hasImported($clientId)
+            ? ['marketplace_daily_metrics', 'market']
+            : ['daily_product_metrics', 'marketplace'];
+
+        return DB::table($table)
             ->where('client_id', $clientId)
-            ->groupBy('marketplace')
-            ->selectRaw('marketplace, MAX(date) AS through')
+            ->groupBy($column)
+            ->selectRaw("$column AS marketplace, MAX(date) AS through")
             ->pluck('through', 'marketplace')
             ->map(fn ($d) => substr((string) $d, 0, 10))
             ->all();

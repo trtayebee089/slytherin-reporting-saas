@@ -7,17 +7,12 @@ use Illuminate\Database\Seeder;
 class DatabaseSeeder extends Seeder
 {
     /**
-     * Reference data is safe everywhere. Demo clients, users and synthetic metrics are only
-     * loaded in local/testing environments and only when SEED_DEMO_DATA=true.
+     * Reference data only (marketplaces and default alert rules). Clients, users and metrics are
+     * real: create an admin with `php artisan app:create-admin`, add clients in Settings and import
+     * their exports in Data Feeder.
      */
     public function run(): void
     {
         $this->call([MarketplaceSeeder::class, AlertRuleSeeder::class]);
-
-        if (app()->environment(['local', 'testing']) && config('zonalytics.demo.enabled')) {
-            $this->call(DemoSeeder::class);
-        } else {
-            $this->command?->info('Demo data skipped (needs APP_ENV=local|testing and SEED_DEMO_DATA=true).');
-        }
     }
 }

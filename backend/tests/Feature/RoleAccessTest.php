@@ -78,12 +78,37 @@ class RoleAccessTest extends ApiTestCase
         $this->as($lead)->patchJson('/api/reviews/weekly/US'.$this->q('acme'), ['status' => 'approved'])->assertOk()->assertJsonPath('status', 'approved');
     }
 
+    public function test_admin_records_seller_ids_per_client_marketplace(): void
+    {
+        $admin = $this->makeUser(Role::Admin);
+        $lead = $this->makeUser(Role::TeamLead);
+        $this->as($admin)->postJson('/api/settings/clients', ['name' => 'Waves RX', 'marketplaces' => ['US', 'UK'], 'timezone' => 'America/New_York', 'sellerIds' => ['US' => ' a1b2c3d4e5f6g7 ', 'UK' => '']])
+            ->assertCreated()->assertJsonPath('sellerIds', ['US' => 'A1B2C3D4E5F6G7', 'UK' => null]);
+        // Only for marketplaces the client sells in, and only Amazon-shaped IDs
+        $this->as($admin)->postJson('/api/settings/clients', ['name' => 'Other', 'marketplaces' => ['US'], 'timezone' => 'UTC', 'sellerIds' => ['UK' => 'A1B2C3D4E5F6G7']])
+            ->assertStatus(422)->assertJsonValidationErrors(['sellerIds']);
+
+        $this->as($admin)->patchJson('/api/settings/clients/wavesrx', ['sellerIds' => ['UK' => 'A9Z8Y7X6W5V4U3']])
+            ->assertOk()->assertJsonPath('sellerIds', ['US' => 'A1B2C3D4E5F6G7', 'UK' => 'A9Z8Y7X6W5V4U3']);
+        $this->as($admin)->patchJson('/api/settings/clients/wavesrx', ['sellerIds' => ['US' => null]])
+            ->assertOk()->assertJsonPath('sellerIds.US', null)->assertJsonPath('name', 'Waves RX');
+        $this->as($admin)->patchJson('/api/settings/clients/wavesrx', ['sellerIds' => ['US' => 'not-an-id']])
+            ->assertStatus(422)->assertJsonValidationErrors(['sellerIds.US']);
+        $this->as($admin)->patchJson('/api/settings/clients/wavesrx', ['sellerIds' => ['CA' => 'A1B2C3D4E5F6G7']])
+            ->assertStatus(422)->assertJsonValidationErrors(['sellerIds.CA']);
+        $this->as($admin)->patchJson('/api/settings/clients/nobody', ['name' => 'X Y'])->assertNotFound();
+
+        // Seller IDs show wherever the client does; only admins change them
+        $this->as($admin)->getJson('/api/meta')->assertOk()->assertJsonPath('clients.0.sellerIds.UK', 'A9Z8Y7X6W5V4U3');
+        $this->as($lead)->patchJson('/api/settings/clients/wavesrx', ['sellerIds' => ['US' => 'A1B2C3D4E5F6G7']])->assertForbidden();
+    }
+
     public function test_admin_manages_users_and_clients(): void
     {
         $admin = $this->makeUser(Role::Admin);
         $res = $this->as($admin)->postJson('/api/settings/clients', ['name' => 'Nova Labs', 'marketplaces' => ['US', 'CA'], 'timezone' => 'America/Toronto'])
             ->assertCreated()
-            ->assertExactJson(['id' => 'novalabs', 'name' => 'Nova Labs', 'marketplaces' => ['US', 'CA'], 'timezone' => 'America/Toronto']);
+            ->assertExactJson(['id' => 'novalabs', 'name' => 'Nova Labs', 'marketplaces' => ['US', 'CA'], 'timezone' => 'America/Toronto', 'sellerIds' => ['US' => null, 'CA' => null]]);
 
         $invited = $this->as($admin)->postJson('/api/settings/users/invite', ['email' => 'Viewer@Example.test', 'role' => 'client_viewer', 'clients' => [$res->json('id')]])
             ->assertCreated()

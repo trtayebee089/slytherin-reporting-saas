@@ -81,7 +81,7 @@ async function sendInvite() {
     inviteOpen.value = false
     toast.add({
       title: `Invitation sent to ${member.email}`,
-      description: 'Demo: no email was sent.',
+      description: 'They get an email with a link to set their password.',
       icon: 'i-lucide-mail-check',
       color: 'success',
     })

@@ -110,6 +110,10 @@ return [
         ],
     ],
 
+    // When several sources imported the same marketplace day, reports use the first one listed
+    // (sources are never added together)
+    'daily_source_priority' => ['scale_insights', 'generic'],
+
     'sources' => [
         'scale_insights' => [
             'label' => 'Scale Insights',

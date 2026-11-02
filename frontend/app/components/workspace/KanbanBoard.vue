@@ -62,7 +62,6 @@ async function move(task: WorkspaceTask, status: TaskStatus, beforeId: string | 
     await updateTask(task.id, { status, order })
     toast.add({
       title: `Moved to ${COLUMNS.find((c) => c.id === status)!.label}`,
-      description: 'Synced to ClickUp (demo)',
       icon: 'i-lucide-list-checks',
       duration: 2000,
     })

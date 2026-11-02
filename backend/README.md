@@ -21,18 +21,16 @@ php artisan test
 
 Where things live:
 
-| Path                              | Contents                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------- |
-| `routes/api.php`                  | All endpoints with their permission middleware                                              |
-| `app/Http/Requests`               | Validation; `ClientScopedRequest` / `ReportRequest` resolve and authorize `?client=`        |
-| `app/Http/Controllers/Api`        | Thin controllers                                                                            |
-| `app/Services`                    | Response builders per domain (Reporting/*, Collaboration/*, Settings, Meta)                  |
-| `app/Support/Reporting`           | Period maths, SQL aggregation (`MetricsRepository`), derived metrics (`Facts`), `ReportQuery` |
-| `app/Enums/Role.php`              | Role → permission map (mirrors `frontend/app/config/permissions.ts`)                        |
-| `app/Policies/UserPolicy.php`     | Who may manage whom                                                                         |
-| `app/Actions/EvaluateAlerts.php`  | Alert rule engine (`php artisan alerts:evaluate`)                                           |
-| `database/seeders/DemoSeeder.php` | Local-only synthetic demo data                                                              |
-| `tests/Feature/MockContractTest.php` | Real responses vs captured mock responses                                                |
-| `config/data_feeder.php`          | Import types, source aliases, markets, fee categories, upload limits                       |
-| `app/Services/DataFeeder`         | `ImportService` (upload → preview → confirm), `CostService` (effective-dated COGS), `FeeService`, `AuditLogger` |
-| `app/Support/Import`              | `UploadInspector` (file safety), `SheetReader` (OpenSpout), `ValueParser` (strict parsing)  |
+| Path                             | Contents                                                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `routes/api.php`                 | All endpoints with their permission middleware                                                                  |
+| `app/Http/Requests`              | Validation; `ClientScopedRequest` / `ReportRequest` resolve and authorize `?client=`                            |
+| `app/Http/Controllers/Api`       | Thin controllers                                                                                                |
+| `app/Services`                   | Response builders per domain (Reporting/_, Collaboration/_, Settings, Meta)                                     |
+| `app/Support/Reporting`          | Period maths, SQL aggregation (`MetricsRepository`), derived metrics (`Facts`), `ReportQuery`                   |
+| `app/Enums/Role.php`             | Role → permission map (mirrors `frontend/app/config/permissions.ts`)                                            |
+| `app/Policies/UserPolicy.php`    | Who may manage whom                                                                                             |
+| `app/Actions/EvaluateAlerts.php` | Alert rule engine (`php artisan alerts:evaluate`)                                                               |
+| `config/data_feeder.php`         | Import types, source aliases, markets, fee categories, upload limits                                            |
+| `app/Services/DataFeeder`        | `ImportService` (upload → preview → confirm), `CostService` (effective-dated COGS), `FeeService`, `AuditLogger` |
+| `app/Support/Import`             | `UploadInspector` (file safety), `SheetReader` (OpenSpout), `ValueParser` (strict parsing)                      |

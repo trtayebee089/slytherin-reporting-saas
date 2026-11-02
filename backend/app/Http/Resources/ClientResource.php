@@ -19,6 +19,8 @@ class ClientResource extends JsonResource
             'name' => $client->name,
             'marketplaces' => $client->marketplaceCodes(),
             'timezone' => $client->timezone,
+            // Amazon seller ID per marketplace (null until entered)
+            'sellerIds' => (object) $client->marketplaces->mapWithKeys(fn ($m) => [$m->marketplace => $m->seller_id])->all(),
         ];
     }
 }

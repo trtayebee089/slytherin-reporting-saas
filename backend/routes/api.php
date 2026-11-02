@@ -97,6 +97,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
     Route::post('settings/users/invite', [SettingsController::class, 'invite'])->middleware('permission:settings.users');
     Route::patch('settings/users/{id}', [SettingsController::class, 'updateUser'])->whereNumber('id')->middleware('permission:settings.users');
     Route::post('settings/clients', [SettingsController::class, 'createClient'])->middleware('permission:settings.clients');
+    Route::patch('settings/clients/{id}', [SettingsController::class, 'updateClient'])->where('id', '[a-z0-9-]+')->middleware('permission:settings.clients');
     Route::post('settings/connections/{id}/reconnect', [SettingsController::class, 'reconnect'])->middleware('permission:settings.connections');
     Route::put('settings/goals', [SettingsController::class, 'goals'])->middleware('permission:settings.goals');
 

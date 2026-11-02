@@ -5,15 +5,12 @@ type FetchOptions = NonNullable<Parameters<typeof $fetch>[1]>
 /** Untyped-route fetcher: paths are relative to the API base, not Nitro's internal routes */
 type Fetcher = <T>(path: string, options?: FetchOptions) => Promise<T>
 
-/**
- * Typed HTTP client. With NUXT_PUBLIC_USE_MOCKS=true every request goes to the built-in mock
- * routes (/api/mock/...); otherwise to NUXT_PUBLIC_API_BASE_URL. Nothing else changes.
- */
+/** Typed HTTP client for the Laravel API at NUXT_PUBLIC_API_BASE_URL (signed-in user's bearer token) */
 export function useApi() {
   const nuxtApp = useNuxtApp()
   const { public: config } = useRuntimeConfig()
   const token = useCookie<string | null>('auth_token')
-  const baseURL = config.useMocks ? '/api/mock' : String(config.apiBaseUrl || '')
+  const baseURL = String(config.apiBaseUrl || '')
 
   const api = $fetch.create({
     baseURL,
@@ -61,7 +58,7 @@ export function useApi() {
   }
 }
 
-/** Message and field errors from an API error (Laravel `{message, errors}` or the mock's h3 `{data}`) */
+/** Message and field errors from an API error (Laravel `{message, errors}`, possibly wrapped in h3's `{data}`) */
 export function apiError(e: unknown): { message: string; fields: Record<string, string> } {
   const data = (
     e as {

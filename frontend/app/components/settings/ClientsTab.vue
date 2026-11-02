@@ -7,14 +7,52 @@ const emit = defineEmits<{ changed: [] }>()
 
 const toast = useToast()
 const filters = useFiltersStore()
-const { createClient } = useSettingsActions()
+const { createClient, updateClient } = useSettingsActions()
 
 const form = reactive({
   name: '',
   marketplaces: ['US'] as MarketplaceCode[],
   timezone: 'America/New_York',
+  sellerIds: {} as Partial<Record<MarketplaceCode, string>>,
 })
 const saving = ref(false)
+const formErrors = ref<Record<string, string>>({})
+
+// Seller IDs only for the ticked marketplaces; blank means "not entered yet"
+function sellerIdsFor(mps: MarketplaceCode[], ids: Partial<Record<MarketplaceCode, string>>) {
+  return Object.fromEntries(mps.map((m) => [m, ids[m]?.trim() || null]))
+}
+
+// Inline seller ID editing on a client card
+const editing = ref<string | null>(null)
+const draft = ref<Partial<Record<MarketplaceCode, string>>>({})
+const editErrors = ref<Record<string, string>>({})
+const savingIds = ref(false)
+
+function startEdit(c: Client) {
+  editing.value = c.id
+  editErrors.value = {}
+  draft.value = Object.fromEntries(c.marketplaces.map((m) => [m, c.sellerIds?.[m] ?? '']))
+}
+
+async function saveIds(c: Client) {
+  savingIds.value = true
+  editErrors.value = {}
+  try {
+    await updateClient(c.id, { sellerIds: sellerIdsFor(c.marketplaces, draft.value) })
+    await refreshNuxtData('app-meta')
+    toast.add({ title: `Seller IDs saved for ${c.name}`, color: 'success', icon: 'i-lucide-check' })
+    editing.value = null
+    emit('changed')
+  } catch (e) {
+    const { message, fields } = apiError(e)
+    editErrors.value = fields
+    if (!Object.keys(fields).length)
+      toast.add({ title: 'Seller IDs not saved', description: message, color: 'error' })
+  } finally {
+    savingIds.value = false
+  }
+}
 const TIMEZONES = [
   'America/New_York',
   'America/Los_Angeles',
@@ -35,25 +73,29 @@ function toggleMp(code: MarketplaceCode, on: boolean | 'indeterminate') {
 async function add() {
   if (!form.name.trim() || !form.marketplaces.length) return
   saving.value = true
+  formErrors.value = {}
   try {
     const client = await createClient({
       name: form.name.trim(),
       marketplaces: form.marketplaces,
       timezone: form.timezone,
+      sellerIds: sellerIdsFor(form.marketplaces, form.sellerIds),
     })
     // Refresh the client switcher
     await refreshNuxtData('app-meta')
     toast.add({
       title: `${client.name} added`,
-      description: 'Connect their Amazon accounts in Data connections.',
+      description: 'Import their Scale Insights or Sellerboard exports in Data Feeder.',
       icon: 'i-lucide-building-2',
       color: 'success',
       actions: [{ label: 'Switch to it', onClick: () => filters.setClient(client.id) }],
     })
-    Object.assign(form, { name: '', marketplaces: ['US'] })
+    Object.assign(form, { name: '', marketplaces: ['US'], sellerIds: {} })
     emit('changed')
   } catch (e) {
-    toast.add({ title: 'Client not added', description: friendlyError(e), color: 'error' })
+    const { message, fields } = apiError(e)
+    formErrors.value = fields
+    toast.add({ title: 'Client not added', description: message, color: 'error' })
   } finally {
     saving.value = false
   }
@@ -91,22 +133,69 @@ async function add() {
           <p class="text-xs text-dimmed">
             {{ c.timezone }} · <span class="font-mono">{{ c.id }}</span>
           </p>
-          <UButton
-            v-if="c.id !== filters.client"
-            size="xs"
-            color="neutral"
-            variant="outline"
-            label="Switch to client"
-            class="self-start"
-            @click="filters.setClient(c.id)"
-          />
+          <dl v-if="editing !== c.id" class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+            <template v-for="m in c.marketplaces" :key="m">
+              <dt class="text-muted">Seller ID {{ m }}</dt>
+              <dd
+                :class="c.sellerIds?.[m] ? 'font-mono text-default' : 'text-dimmed italic'"
+                class="truncate"
+              >
+                {{ c.sellerIds?.[m] || 'not set' }}
+              </dd>
+            </template>
+          </dl>
+          <form v-else class="flex flex-col gap-2" @submit.prevent="saveIds(c)">
+            <UFormField
+              v-for="m in c.marketplaces"
+              :key="m"
+              :label="`Seller ID · ${m}`"
+              :error="editErrors[`sellerIds.${m}`]"
+              size="sm"
+            >
+              <UInput
+                v-model="draft[m]"
+                placeholder="e.g. A1B2C3D4E5F6G7"
+                class="w-full font-mono"
+                size="sm"
+              />
+            </UFormField>
+            <div class="flex gap-2">
+              <UButton type="submit" size="xs" label="Save" :loading="savingIds" />
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                label="Cancel"
+                @click="editing = null"
+              />
+            </div>
+          </form>
+          <div class="flex flex-wrap gap-2">
+            <UButton
+              v-if="editing !== c.id"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-pencil"
+              label="Edit seller IDs"
+              @click="startEdit(c)"
+            />
+            <UButton
+              v-if="c.id !== filters.client"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              label="Switch to client"
+              @click="filters.setClient(c.id)"
+            />
+          </div>
         </li>
       </ul>
     </SectionCard>
 
     <SectionCard
       title="Add client"
-      description="Creates the workspace; data starts flowing once accounts are connected"
+      description="Creates the workspace; data appears once its exports are imported"
     >
       <form class="flex flex-col gap-4" @submit.prevent="add">
         <UFormField label="Brand name" required>
@@ -122,6 +211,19 @@ async function add() {
               @update:model-value="(v) => toggleMp(m.code, v)"
             />
           </div>
+        </UFormField>
+        <UFormField
+          v-for="m in form.marketplaces"
+          :key="m"
+          :label="`Amazon seller ID · ${m}`"
+          hint="Optional"
+          :error="formErrors[`sellerIds.${m}`]"
+        >
+          <UInput
+            v-model="form.sellerIds[m]"
+            placeholder="e.g. A1B2C3D4E5F6G7"
+            class="w-full font-mono"
+          />
         </UFormField>
         <UFormField label="Reporting timezone">
           <USelect v-model="form.timezone" :items="TIMEZONES" class="w-full" />

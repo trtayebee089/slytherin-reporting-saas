@@ -32,8 +32,4 @@ return [
         'stale_after_days' => 1,
         'outdated_after_days' => 3,
     ],
-
-    'demo' => [
-        'enabled' => (bool) env('SEED_DEMO_DATA', false),
-    ],
 ];

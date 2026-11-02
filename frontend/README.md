@@ -4,12 +4,10 @@ Multi-client Amazon business reporting for agency teams: sales, advertising, pro
 forecasting, profit, launches, weekly/monthly reviews, alerts, Ask the Data and a team workspace.
 
 This is the **front end** of the ZONALYTICS monorepo. The Laravel API lives in [`../backend`](../backend)
-and the shared docs in [`../docs`](../docs). Every screen can run on realistic mock data served by
-Nuxt server routes, or on the real API; switching is one environment variable, with no page or
-component changes.
+and the shared docs in [`../docs`](../docs). Every screen reads the Laravel API; there is no mock
+or demo data, so figures are whatever has been imported through the Data Feeder.
 
-> The product name lives in one place: `app/config/app.ts` (`APP_CONFIG.name`). The first client is **Waves RX**;
-> two demo clients (Northwind Home, Kestrel Outdoors) prove the multi-client switcher.
+> The product name lives in one place: `app/config/app.ts` (`APP_CONFIG.name`).
 
 ---
 
@@ -19,11 +17,12 @@ Requirements: **Node 22+** (tested on 24) and **pnpm**, available through Corepa
 
 ```bash
 corepack pnpm install
+copy .env.example .env
 corepack pnpm dev
 ```
 
-Open <http://localhost:3000>. In mock mode, sign in with **any** email and password (or "Sign in with
-Google"). Against the real API, sign in with a real account (see [`../docs/setup.md`](../docs/setup.md)).
+Start the API first (see [`../docs/setup.md`](../docs/setup.md)), then open <http://localhost:3000>
+and sign in with a real account.
 
 If `pnpm` is installed globally (`corepack enable`), drop the `corepack` prefix.
 
@@ -42,12 +41,9 @@ If `pnpm` is installed globally (`corepack enable`), drop the `corepack` prefix.
 
 Copy `.env.example` to `.env`.
 
-| Variable                   | Default   | Meaning                                                                                                              |
-| -------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| `NUXT_PUBLIC_USE_MOCKS`    | `true`    | `true`: all requests go to the built-in mock API at `/api/mock`. `false`: requests go to `NUXT_PUBLIC_API_BASE_URL`. |
-| `NUXT_PUBLIC_API_BASE_URL` | _(empty)_ | Base URL of the Laravel API including `/api`, e.g. `http://127.0.0.1:8001/api`. Used only when mocks are off.        |
-
-When mocks are on, the top bar shows a small **Demo data** badge.
+| Variable                   | Default   | Meaning                                                                                                       |
+| -------------------------- | --------- | ------------------------------------------------------------------------------------------------------------- |
+| `NUXT_PUBLIC_API_BASE_URL` | _(empty)_ | Base URL of the Laravel API including `/api`, e.g. `http://127.0.0.1:8001/api` (the value in `.env.example`). |
 
 ---
 
@@ -78,14 +74,11 @@ app/
   config/                  app.ts (name, marketplaces), permissions.ts (roles → permissions), navigation.ts
   layouts/                 default.vue (app shell), auth.vue (login)
   middleware/auth.global.ts
-  pages/                   One file per route (see the sidebar), plus /dev/components (dev-only gallery)
+  pages/                   One file per route (see the sidebar)
   stores/                  auth, filters, ui (Pinia)
   types/api.ts             THE API CONTRACT: every request and response type
   utils/                   format.ts (money, %, dates), chart/table helpers, sanitize.ts, errors.ts
-server/
-  api/mock/**              Mock endpoints mirroring the real API, one file per endpoint
-  utils/mock/              Seeded data generators (catalog, daily engine, ads, inventory, alerts, content…)
-shared/utils/period.ts     Period maths shared by the app and the mock server
+shared/utils/period.ts     Period maths (ported 1:1 to the API's Period.php)
 ```
 
 Components are auto-imported by file name (`KpiCard`, `DataTable`…), without folder prefixes.
@@ -95,21 +88,20 @@ Components are auto-imported by file name (`KpiCard`, `DataTable`…), without f
 ## How the API layer works
 
 ```
-page → useSales() → useFilteredFetch() → useApiFetch() → useApi() ──► /api/mock/sales      (mocks on)
-                     adds client, marketplace,              $fetch      └► {API_BASE_URL}/sales (mocks off)
+page → useSales() → useFilteredFetch() → useApiFetch() → useApi() ──► {API_BASE_URL}/sales
+                     adds client, marketplace,              $fetch
                      from, to, compare, asin                + Bearer token from the auth_token cookie
 ```
 
-- **`useApi()`** (`app/composables/useApi.ts`): typed `get/post/put/patch`. Picks the base URL from
-  `NUXT_PUBLIC_USE_MOCKS`, sends `Authorization: Bearer <token>`, and signs the user out on `401`.
+- **`useApi()`** (`app/composables/useApi.ts`): typed `get/post/put/patch` against
+  `NUXT_PUBLIC_API_BASE_URL`, sends `Authorization: Bearer <token>`, and signs the user out on `401`.
 - **`useApiFetch()`**: reactive GET (refetches when path or query change), with SSR and request
   de-duplication. It keeps the previous data on screen while a new filter combination loads.
 - **Domain composables** (`useOverview`, `useSales`, `useAdvertising`, `useProducts`, `useInventory`,
   `useProfit`, `useLaunches`, `useForecast`, `useAlerts`, `useReviews`, `useWorkspace`,
   `useSettings`, `useAsk`): each returns `{ data, pending, error, refresh }`. Mutations live in
   matching `use…Actions()` helpers.
-- **`app/types/api.ts` is the contract.** The mock server is typed against it, so anything the UI
-  needs is guaranteed to exist in the types the backend must implement.
+- **`app/types/api.ts` is the contract** the Laravel API implements.
 
 ### Global filters and URLs
 
@@ -124,38 +116,6 @@ shared and reloaded, for example:
 Period presets anchor on the latest complete data day from `GET /meta`. The default is the latest
 complete **Thursday → Wednesday bi-week**.
 
-### How the mocks work
-
-- **Seeded**: every number is a pure function of (client, marketplace, ASIN, day). The same filters
-  always return the same data, and nothing is stored.
-- **Catalog**: 40 Waves RX ASINs (14 parent families plus 2 standalone) across epoxy resin,
-  adhesives, pigments, molds and tools, with prices per marketplace in USD, GBP, CAD and AUD.
-- **3 years of daily data** per marketplace, with weekly seasonality, Prime Day, October deal days,
-  a Black Friday / Q4 spike, ~22 % yearly growth and launch ramps. Selecting all marketplaces converts
-  money to USD with fixed FX rates.
-- **Deliberate anomalies** that drive alerts and stories: a UK hero-kit stockout, a 3-day US listing
-  suppression, runaway CA ad spend (TACoS spike), an AU Buy Box loss, a US deal spike, and an AU
-  out-of-stock.
-- **Ads**: 65 campaigns (Sponsored Products, Brands and Display) → ad groups → targets → search
-  terms. Campaign spend reconciles exactly with ASIN-level ad spend.
-- **Inventory, FBA capacity, shipments, account health, fees, COGS, forecasts, launches, alerts,
-  rules, review narratives, workspace tasks and settings** are generated from the same data.
-- Every mock route waits **200–500 ms** so loading states are visible.
-- **Edits** (assign/snooze alerts, review status, task moves, goals, notes…) persist **in memory**
-  until the dev server restarts.
-
-### Switching to the real backend
-
-The Laravel API in `../backend` implements the endpoints below (status per endpoint in
-[`../docs/api-contract.md`](../docs/api-contract.md)).
-
-1. Start the API (`php artisan serve --host=127.0.0.1 --port=8001` in `../backend`).
-2. Set `NUXT_PUBLIC_USE_MOCKS=false` and `NUXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8001/api`.
-3. The API accepts `Authorization: Bearer <token>`, answers `401` when the token is invalid (the app
-   then signs out) and allows the origins in its `CORS_ALLOWED_ORIGINS`.
-
-The mock routes stay in the build but are never called when mocks are off.
-
 ---
 
 ## Authentication and roles
@@ -164,7 +124,7 @@ With the real API, authentication, roles and client access are enforced by the s
 Sanctum bearer tokens; see [`../docs/architecture.md`](../docs/architecture.md)). The UI checks
 below only decide what to show.
 
-- `/login` calls `POST /auth/login` (the mock accepts any input) and shows the API's error message on failure.
+- `/login` calls `POST /auth/login` and shows the API's error message on failure.
   `/forgot-password` and `/reset-password` handle password resets and invitations. The token is stored in the `auth_token`
   cookie (7 days) and the user in `stores/auth.ts`. `GET /auth/me` restores the session on reload.
 - `middleware/auth.global.ts` redirects signed-out users to `/login?redirect=…` and blocks pages the
@@ -173,8 +133,6 @@ below only decide what to show.
   `app/config/permissions.ts` and are checked with `useCan('profit.view')` or
   `usePermissions().can()`. For example, client viewers cannot open Profit, Team Workspace or
   Settings, and analysts cannot manage users, clients or goals.
-- **Switch role** in the user menu previews the UI as another role. It exists only in mock mode;
-  against the real API the server's role always applies.
 
 ---
 
@@ -308,7 +266,6 @@ These actions work in the UI but do not call an API yet. Each is marked `TODO(ba
 
 ## Development notes
 
-- `/dev/components` is a component gallery on live mock data (development only; 404 in production).
 - No new runtime libraries beyond the agreed stack. A few deliberate choices:
   - Sparklines are plain SVG (cheap, rendered on the server); every other chart is ECharts.
   - The review editor is a small built-in rich-text editor with an HTML allow-list sanitizer.

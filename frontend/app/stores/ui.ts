@@ -29,6 +29,7 @@ export const useUiStore = defineStore('ui', () => {
         name: filters.client,
         marketplaces: [],
         timezone: 'UTC',
+        sellerIds: {},
       },
   )
 

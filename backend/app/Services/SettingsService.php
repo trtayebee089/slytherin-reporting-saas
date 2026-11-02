@@ -16,6 +16,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class SettingsService
 {
@@ -171,7 +172,7 @@ class SettingsService
             }
             $client = Client::create(['slug' => $slug, 'name' => $data['name'], 'timezone' => $data['timezone']]);
             foreach (array_values(array_unique($data['marketplaces'])) as $mp) {
-                $client->marketplaces()->create(['marketplace' => $mp]);
+                $client->marketplaces()->create(['marketplace' => $mp, 'seller_id' => $data['sellerIds'][$mp] ?? null]);
             }
             foreach (array_keys(self::CONNECTIONS) as $provider) {
                 DataConnection::create(['client_id' => $client->id, 'provider' => $provider, 'status' => 'not_connected']);
@@ -179,5 +180,22 @@ class SettingsService
 
             return $client->load('marketplaces');
         });
+    }
+
+    /** PATCH /settings/clients/:id: name, timezone and seller IDs (marketplaces stay as created) */
+    public function updateClient(Client $client, array $data): Client
+    {
+        DB::transaction(function () use ($client, $data) {
+            $client->update(array_intersect_key($data, array_flip(['name', 'timezone'])));
+            foreach ($data['sellerIds'] ?? [] as $mp => $sellerId) {
+                $row = $client->marketplaces()->where('marketplace', $mp)->first();
+                if (! $row) {
+                    throw ValidationException::withMessages(["sellerIds.$mp" => ["{$client->name} does not sell in $mp."]]);
+                }
+                $row->update(['seller_id' => $sellerId]);
+            }
+        });
+
+        return $client->load('marketplaces');
     }
 }

@@ -16,8 +16,9 @@ class ProfitService
     {
         $cur = $this->metrics->byAsin($q->scope, $q->current);
         $prev = $this->metrics->byAsin($q->scope, $q->comparison);
-        $t = Facts::sum($cur);
-        $tp = $q->comparison ? Facts::sum($prev) : null;
+        // The waterfall uses marketplace totals (imported when available); rows stay per ASIN
+        $t = $this->metrics->totals($q->scope, $q->current);
+        $tp = $q->comparison ? $this->metrics->totals($q->scope, $q->comparison) : null;
 
         $steps = [
             ['revenue', 'Revenue', $t['sales'], 'total'],

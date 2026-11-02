@@ -17,9 +17,8 @@ export default defineNuxtConfig({
 
   runtimeConfig: {
     public: {
-      // Overridden by NUXT_PUBLIC_API_BASE_URL / NUXT_PUBLIC_USE_MOCKS
+      // Overridden by NUXT_PUBLIC_API_BASE_URL (the Laravel API, including /api)
       apiBaseUrl: '',
-      useMocks: true,
       defaultTimezone: 'Asia/Dhaka',
     },
   },

@@ -5,9 +5,8 @@
 ```
 Browser ──► Nuxt 4 (SSR + SPA, frontend/)
               │
-              │ useApi(): NUXT_PUBLIC_USE_MOCKS ?
-              ├── true  ──► /api/mock/**  (Nitro routes in the same Nuxt server, seeded demo data)
-              └── false ──► NUXT_PUBLIC_API_BASE_URL (Laravel, backend/)  Authorization: Bearer <token>
+              │ useApi()
+              └──► NUXT_PUBLIC_API_BASE_URL (Laravel, backend/)  Authorization: Bearer <token>
                               │
                               ├── auth:sanctum ─► active ─► permission:<p> ─► Form Request (validation
                               │                                               + client resolution)
@@ -15,12 +14,10 @@ Browser ──► Nuxt 4 (SSR + SPA, frontend/)
                               └── MySQL / MariaDB
 ```
 
-- **The contract is `frontend/app/types/api.ts`.** The mock server, the Laravel API and the UI all
-  follow it. The backend did not invent a new API: paths, query parameters, bodies and response
-  shapes match the mock, and a contract test (`backend/tests/Feature/MockContractTest.php`)
-  compares real responses with captured mock responses, key by key and type by type.
-- **The two apps are independent.** The front end can run without the backend (mocks), and the
-  backend has no runtime dependency on the front end.
+- **The contract is `frontend/app/types/api.ts`.** The Laravel API and the UI both follow it.
+  The front end started on a mock API; that mock and its demo data were removed on 2 Nov 2026,
+  so every screen now shows real, imported data (or an empty state).
+- **The front end needs the API**; the backend has no runtime dependency on the front end.
 - **Requests are made both server-side (SSR) and in the browser.** Nuxt renders pages on the
   server, so the same bearer token (from the `auth_token` cookie) is sent from Nitro during SSR
   and from the browser afterwards. Browser calls cross origins, so the API enables CORS for the
@@ -161,9 +158,9 @@ personal_access_tokens, password_reset_tokens (auth)
   date; target and date; term and date; product, marketplace and snapshot date; client and
   external id for campaigns and shipments. Integrations upsert on those keys, so retries never
   duplicate. Alerts carry a `fingerprint` (rule, subject, week).
-- **Demo data never reaches production.** `DatabaseSeeder` only runs `DemoSeeder` when `APP_ENV`
-  is `local` or `testing` and `SEED_DEMO_DATA=true`; `DemoSeeder` also refuses production
-  outright. Demo clients are flagged `clients.is_demo`.
+- **No demo data.** `DatabaseSeeder` loads reference data only. Databases seeded before 2 Nov
+  2026 can drop the old demo clients (flagged `clients.is_demo`) and users with
+  `php artisan app:purge-demo-data`; the first admin comes from `php artisan app:create-admin`.
 - **Roles and permissions are code, not tables.** There are four fixed roles mirroring the front
   end, and storing them in the database would let the two drift apart.
 
@@ -176,8 +173,11 @@ personal_access_tokens, password_reset_tokens (auth)
 - `ReportQuery`: the parsed `ListQuery`: client, marketplace scope (falls back to ALL like the
   mock), currency (local, or USD for ALL), ranges, ASIN filter (parents expand to children),
   sort and paging.
-- `MetricsRepository`: SQL `SUM`s over `daily_product_metrics`, grouped by nothing, day, ASIN,
-  marketplace or ASIN × marketplace.
+- `MetricsRepository`: SQL `SUM`s grouped by nothing, day, ASIN, marketplace or ASIN ×
+  marketplace. Marketplace-level questions (totals, by day, by marketplace) for a client with
+  imported daily totals read `marketplace_daily_metrics` (one source per marketplace day, by
+  `data_feeder.daily_source_priority`); per-ASIN questions read `daily_product_metrics`. The two
+  are never added together.
 - `Facts`: derived metrics with the mock's exact formulas (TACoS, ACoS, ROAS, CPC, CTR,
   conversion, session-weighted Buy Box, AOV, ad share, contribution and margin).
 - Services build each response, mirroring the mock's builders: Overview, Sales, Advertising,
@@ -196,23 +196,7 @@ from data or leaves it empty:
 - review first drafts come from a template filled with the section's numbers ("System draft");
 - the workspace activity feed records real actions.
 
-## Mock-to-real switching
-
-`useApi()` already chose the base URL from `NUXT_PUBLIC_USE_MOCKS`. The changes made to connect
-the front end to Laravel were deliberately small:
-
-- `frontend/.env.example` documents `NUXT_PUBLIC_API_BASE_URL` (for example
-  `http://127.0.0.1:8001/api`).
-- The login page shows API errors (wrong password, disabled account, rate limit), and hides
-  Google sign-in when mocks are off (no OAuth integration yet).
-- The "dev role" preview only exists in mock mode. Against the API, a stale `dev_role` cookie
-  is ignored, so the UI never shows a role the server does not enforce.
-- After `GET /meta`, the client filter falls back to the first client the user can access
-  (the hard-coded default `wavesrx` may not be one of them).
-- New pages: `/forgot-password` and `/reset-password` (used by reset and invitation emails),
-  plus matching mock routes so mock mode keeps working.
-
-Errors from the API use the mock's (h3) shape, `{ statusCode, statusMessage, message, errors? }`,
+Errors from the API use the h3 shape, `{ statusCode, statusMessage, message, errors? }`,
 and the HTTP reason phrase carries the message, which `friendlyError()` shows. A 401 still signs
 the user out.
 

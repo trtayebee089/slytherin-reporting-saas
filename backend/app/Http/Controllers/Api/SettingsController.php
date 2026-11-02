@@ -8,6 +8,7 @@ use App\Http\Requests\ClientScopedRequest;
 use App\Http\Requests\CreateClientRequest;
 use App\Http\Requests\InviteUserRequest;
 use App\Http\Requests\NotificationPrefsRequest;
+use App\Http\Requests\UpdateClientRequest;
 use App\Http\Requests\UpdateGoalsRequest;
 use App\Http\Requests\UpdateProfileRequest;
 use App\Http\Requests\UpdateUserRequest;
@@ -19,6 +20,7 @@ use App\Services\SettingsService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
@@ -84,6 +86,15 @@ class SettingsController extends Controller
     public function createClient(CreateClientRequest $request, SettingsService $service): JsonResponse
     {
         return response()->json(new ClientResource($service->createClient($request->validated())), 201);
+    }
+
+    /** PATCH /settings/clients/:id → Client */
+    public function updateClient(UpdateClientRequest $request, SettingsService $service, string $id): JsonResource
+    {
+        $client = $request->user()->accessibleClientList()->firstWhere('slug', $id);
+        abort_if(! $client, 404, 'Client not found.');
+
+        return new ClientResource($service->updateClient($client, $request->validated()));
     }
 
     /**

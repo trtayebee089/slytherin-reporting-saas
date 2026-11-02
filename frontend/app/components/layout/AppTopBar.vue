@@ -1,5 +1,4 @@
 <script setup lang="ts">
-const { public: config } = useRuntimeConfig()
 const ui = useUiStore()
 </script>
 
@@ -14,18 +13,6 @@ const ui = useUiStore()
     </template>
 
     <template #right>
-      <UTooltip v-if="config.useMocks" text="Showing demo data (mock API)">
-        <UBadge
-          color="warning"
-          variant="subtle"
-          size="sm"
-          icon="i-lucide-flask-conical"
-          class="me-1 shrink-0"
-          aria-label="Demo data"
-        >
-          <span class="hidden 2xl:inline">Demo data</span>
-        </UBadge>
-      </UTooltip>
       <UTooltip text="Present (full screen, ←/→ to move between sections)">
         <UButton
           color="neutral"

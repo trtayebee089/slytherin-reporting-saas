@@ -2,15 +2,8 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { ROLE_LABELS, type Role } from '~/config/permissions'
 
-const { user, logout, switchRole } = useAuth()
-const { canVisit } = usePermissions()
+const { user, logout } = useAuth()
 const colorMode = useColorMode()
-const route = useRoute()
-const toast = useToast()
-const { public: config } = useRuntimeConfig()
-
-// Role preview is a mock-mode aid: with the real API the server enforces the actual role
-const showRoleSwitcher = config.useMocks
 
 const ROLE_COLORS: Record<Role, 'primary' | 'info' | 'success' | 'neutral'> = {
   admin: 'primary',
@@ -28,36 +21,10 @@ const initials = computed(() =>
     .toUpperCase(),
 )
 
-async function previewAs(role: Role) {
-  switchRole(role)
-  toast.add({
-    title: `Previewing as ${ROLE_LABELS[role]}`,
-    icon: 'i-lucide-user-cog',
-    color: 'neutral',
-    duration: 2500,
-  })
-  if (!canVisit(route.path)) await navigateTo('/overview')
-}
-
 const items = computed<DropdownMenuItem[][]>(() => {
   const groups: DropdownMenuItem[][] = [[{ type: 'label', slot: 'account' }]]
 
   const settings: DropdownMenuItem[] = []
-  if (showRoleSwitcher) {
-    settings.push({
-      label: 'Switch role (dev only)',
-      icon: 'i-lucide-user-cog',
-      children: (Object.keys(ROLE_LABELS) as Role[]).map((role) => ({
-        label: ROLE_LABELS[role],
-        type: 'checkbox',
-        checked: user.value?.role === role,
-        onSelect: (e: Event) => {
-          e.preventDefault()
-          previewAs(role)
-        },
-      })),
-    })
-  }
   settings.push({
     label: 'Theme',
     icon: colorMode.value === 'dark' ? 'i-lucide-moon' : 'i-lucide-sun',

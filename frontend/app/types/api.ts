@@ -1,8 +1,8 @@
 /**
  * API contract between this front end and the backend.
  *
- * Every request and response shape lives here. The mock server (server/api/mock/**)
- * implements exactly these types, and the real backend must do the same.
+ * Every request and response shape lives here; the Laravel API (saas/backend) implements
+ * exactly these types.
  *
  * Conventions
  * - Dates are calendar dates `YYYY-MM-DD` in the marketplace's reporting day; timestamps are ISO 8601 UTC.
@@ -128,6 +128,8 @@ export interface Client {
   name: string
   marketplaces: MarketplaceCode[]
   timezone: string
+  /** Amazon seller ID (merchant token) per marketplace; null until entered */
+  sellerIds: Partial<Record<MarketplaceCode, string | null>>
 }
 
 export type FreshnessStatus = 'fresh' | 'stale' | 'outdated'
@@ -991,6 +993,14 @@ export interface CreateClientRequest {
   name: string
   marketplaces: MarketplaceCode[]
   timezone: string
+  sellerIds?: Partial<Record<MarketplaceCode, string | null>>
+}
+
+/** PATCH /settings/clients/:id (marketplaces cannot change) */
+export interface UpdateClientRequest {
+  name?: string
+  timezone?: string
+  sellerIds?: Partial<Record<MarketplaceCode, string | null>>
 }
 
 /** PUT /settings/goals */

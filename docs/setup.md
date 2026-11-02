@@ -28,17 +28,14 @@ Get-NetTCPConnection -LocalPort 8001 -State Listen -ErrorAction SilentlyContinue
 ```powershell
 cd saas/frontend
 corepack pnpm install
-copy .env.example .env     # mocks on by default
+copy .env.example .env     # NUXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8001/api
 corepack pnpm dev          # http://localhost:3000
 ```
 
-| Variable                   | Mock mode | Real API                    |
-| -------------------------- | --------- | --------------------------- |
-| `NUXT_PUBLIC_USE_MOCKS`    | `true`    | `false`                     |
-| `NUXT_PUBLIC_API_BASE_URL` | empty     | `http://127.0.0.1:8001/api` |
-
-Restart `pnpm dev` after changing `.env`. To keep both modes side by side, put the real-API values
-in `.env.api` and run `corepack pnpm dev --port 3001 --dotenv .env.api`.
+The front end always talks to the Laravel API at `NUXT_PUBLIC_API_BASE_URL` (including `/api`);
+there is no mock mode, so start the API too (section 4). Restart `pnpm dev` after changing `.env`.
+An older `.env` that still sets `NUXT_PUBLIC_USE_MOCKS` needs `NUXT_PUBLIC_API_BASE_URL` filled
+in; the mocks variable is ignored.
 
 ## 3. Database
 
@@ -74,32 +71,36 @@ Edit `.env`:
 | `CORS_ALLOWED_ORIGINS`                        | every front-end origin, e.g. `http://localhost:3000,http://127.0.0.1:3000`  |
 | `PASSWORD_RESET_URL`                          | `http://localhost:3000/reset-password`                                      |
 | `MAIL_MAILER`                                 | `log` (reset and invitation emails land in `storage/logs/laravel.log`)      |
-| `SEED_DEMO_DATA`                              | `true` to load demo clients and metrics (local only)                        |
 | `IMPORT_MAX_FILE_BYTES`, `IMPORT_MAX_ROWS`    | Data Feeder upload limits (defaults 20 MB, 100,000 rows)                    |
 | `AUTH_INVITE_EXPIRE_MINUTES`                  | Invitation link lifetime (default 4320 = 72 h); password resets stay 60 min |
 
 Migrate and seed:
 
 ```powershell
-php artisan migrate --seed                 # reference data (+ demo data if SEED_DEMO_DATA=true)
+php artisan migrate --seed                 # tables + reference data (marketplaces, default alert rules)
 php artisan migrate:fresh --seed           # rebuild from scratch (drops every table)
 ```
 
-Updating an existing database (for example to add the Data Feeder tables) only needs the
-additive `php artisan migrate`; it does not touch existing data.
+Updating an existing database only needs the additive `php artisan migrate`; it does not touch
+existing data.
 
-The demo seed loads three fictional clients with about three years of synthetic daily metrics,
-90 days of campaign detail, inventory, goals, workspace content and 9 demo users. It takes a few
-minutes on MariaDB for Windows. Demo sign-in: e.g. `admin@zonalytics.test` (admin),
-`ayesha@zonalytics.test` (team lead), `tanvir@zonalytics.test` (analyst),
-`founder@wavesrx.test` (client viewer). The password is `DemoSeeder::PASSWORD` in
-`database/seeders/DemoSeeder.php`. Demo data is refused in production.
-
-Without demo data, create a first admin with Tinker:
+There is no demo data: every figure comes from what you import. Create the first admin (no
+password is printed; the set-password link is emailed, or written to
+`storage/logs/laravel.log` with `MAIL_MAILER=log`):
 
 ```powershell
-php artisan tinker
->>> App\Models\User::create(['name' => 'Your Name', 'email' => 'you@company.com', 'password' => 'a-strong-password-1', 'role' => 'admin', 'status' => 'active']);
+php artisan app:create-admin you@company.com --name="Your Name"
+```
+
+Then sign in, add clients (with their Amazon seller IDs) in **Settings › Clients**, and import
+their Scale Insights exports in **Data Feeder › Import data**.
+
+A database created before 2 Nov 2026 may still hold the old demo clients and users. Remove them
+(refused in production; `--dry-run` lists them first):
+
+```powershell
+php artisan app:purge-demo-data --dry-run
+php artisan app:purge-demo-data
 ```
 
 Start the API:
@@ -115,18 +116,10 @@ php artisan schedule:work           # local; production: cron or Task Scheduler 
 php artisan alerts:evaluate         # run the alert rules now (all clients, or pass a client slug)
 ```
 
-## 5. Connect the front end to the API
+## 5. Sign in
 
-`saas/frontend/.env`:
-
-```
-NUXT_PUBLIC_USE_MOCKS=false
-NUXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8001/api
-```
-
-Restart `corepack pnpm dev`, open http://localhost:3000 and sign in with a real account. The
-"Demo data" badge disappears and the role switcher in the user menu is hidden (the server
-enforces roles).
+With both servers running, open http://localhost:3000 and sign in with the admin created above.
+Roles are enforced by the API.
 
 ## 6. Tests and checks
 
@@ -142,18 +135,13 @@ vendor/bin/pint --test                   # code style
 cd saas/frontend
 corepack pnpm lint
 corepack pnpm typecheck
-corepack pnpm test                       # Vitest unit tests (CSV safety, mock CSV parser)
+corepack pnpm test                       # Vitest unit tests (CSV safety)
 corepack pnpm build                      # production build in .output/
 corepack pnpm preview                    # serve the build
 ```
 
-Refresh the mock-contract fixtures after changing `frontend/app/types/api.ts` (front end running
-in mock mode on port 3000):
-
-```powershell
-cd saas/backend
-node tests/Fixtures/capture-mock.mjs http://localhost:3000/api/mock
-```
+After changing `frontend/app/types/api.ts`, update the Laravel resources and feature tests that
+assert the same shapes.
 
 ## Troubleshooting
 

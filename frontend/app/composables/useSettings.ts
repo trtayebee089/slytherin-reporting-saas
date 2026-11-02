@@ -8,6 +8,7 @@ import type {
   Role,
   SettingsResponse,
   TeamMember,
+  UpdateClientRequest,
   UpdateProfileRequest,
   UserProfile,
 } from '~/types/api'
@@ -26,6 +27,8 @@ export function useSettingsActions() {
     inviteUser: (req: InviteUserRequest) => api.post<TeamMember>('/settings/users/invite', req),
     setRole: (id: string, role: Role) => api.patch<TeamMember>(`/settings/users/${id}`, { role }),
     createClient: (req: CreateClientRequest) => api.post<Client>('/settings/clients', req),
+    updateClient: (id: string, req: UpdateClientRequest) =>
+      api.patch<Client>(`/settings/clients/${id}`, req),
     reconnect: (id: DataConnection['id']) =>
       api.post<DataConnection>(`/settings/connections/${id}/reconnect`),
     saveGoals: (goals: MonthlyGoal[]) =>
