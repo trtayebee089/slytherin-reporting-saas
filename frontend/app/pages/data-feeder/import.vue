@@ -18,14 +18,19 @@ const canConfirm = useCan('feeder.confirm')
 const actions = useDataFeederActions()
 const { data: meta } = useDataFeederMeta()
 
+/** Header-only CSV with the product catalog columns (public/templates) */
+const PRODUCT_TEMPLATE = '/templates/product-catalog-template.csv'
+
 /* ── Step 1: choose what the file is ── */
 /** Select sentinels (select options cannot have empty values) */
 const NONE = 'none'
 const UNMAPPED = -1
 const opt = (v: string) => (v === NONE ? undefined : v)
+// "Import products" on the Products page links here with ?type=products
+const productsLink = route.query.type === 'products' && !route.query.id
 const form = reactive({
-  importType: 'marketplace_daily_metrics' as ImportType,
-  source: 'scale_insights' as ImportSource,
+  importType: (productsLink ? 'products' : 'marketplace_daily_metrics') as ImportType,
+  source: (productsLink ? 'generic' : 'scale_insights') as ImportSource,
   market: NONE,
   currency: NONE,
   periodStart: '',
@@ -260,11 +265,6 @@ const stage = computed(() =>
 )
 
 onMounted(async () => {
-  // "Import products" on the Products page links here with ?type=products
-  if (route.query.type === 'products' && !route.query.id) {
-    form.importType = 'products'
-    form.source = 'generic'
-  }
   const id = route.query.id
   if (typeof id === 'string' && id) {
     try {
@@ -399,6 +399,47 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
             @change="onFile"
           />
         </UFormField>
+        <UAlert
+          v-if="form.importType === 'products'"
+          class="md:col-span-2"
+          color="neutral"
+          variant="subtle"
+          icon="i-lucide-file-spreadsheet"
+          title="Product catalog template"
+          :actions="[
+            {
+              label: 'Download template (CSV)',
+              icon: 'i-lucide-download',
+              color: 'neutral',
+              variant: 'outline',
+              href: PRODUCT_TEMPLATE,
+              download: 'product-catalog-template.csv',
+            },
+          ]"
+        >
+          <template #description>
+            <ul class="list-disc ps-4 space-y-0.5">
+              <li>
+                <strong>ASIN</strong> and <strong>Title</strong> are required; every other column
+                may stay empty.
+              </li>
+              <li>
+                One row per ASIN, or one per ASIN and marketplace when prices differ.
+                <strong>Marketplace</strong>: US, UK, CA or AU; empty = the marketplace chosen
+                above, else all of the client's.
+              </li>
+              <li>
+                <strong>Price</strong> in the marketplace's currency (24.99);
+                <strong>Launch Date</strong> as YYYY-MM-DD; <strong>Image URL</strong> starting with
+                https://.
+              </li>
+              <li>
+                <strong>Parent ASIN</strong> groups variations; <strong>Parent Title</strong> names
+                a parent that is not in the catalog yet.
+              </li>
+            </ul>
+          </template>
+        </UAlert>
         <div class="md:col-span-2 flex justify-end">
           <UButton
             v-if="canImport"

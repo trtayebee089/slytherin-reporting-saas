@@ -131,6 +131,8 @@ Until the Amazon catalog (SP-API) is connected, products come from **Products â€
 (one at a time) or **Products â€º Import products** (this import type, source "Other / generic"
 or Sellerboard). Columns: ASIN and Title (required); optional SKU, Parent ASIN, Parent Title,
 Brand, Category, Marketplace, Price (local currency), Launch Date, Image URL (http/https).
+A header-only template with exactly these columns is offered on both pages
+(`frontend/public/templates/product-catalog-template.csv`); a test keeps it importable.
 
 - One row per ASIN, or per ASIN and marketplace when prices differ. Without a Marketplace
   column the marketplace chosen for the whole file applies; without either, the product is

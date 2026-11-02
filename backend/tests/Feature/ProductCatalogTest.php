@@ -70,6 +70,23 @@ class ProductCatalogTest extends ApiTestCase
         $this->as($this->lead)->patchJson('/api/products/B0OTHRA001?client=other', ['title' => 'Mine now'])->assertForbidden();
     }
 
+    public function test_the_downloadable_template_maps_every_column(): void
+    {
+        // The template the Products and Import pages offer (frontend/public/templates)
+        $template = file_get_contents(base_path('../frontend/public/templates/product-catalog-template.csv'));
+        $csv = $template."B0NEW00001,Resin 1L,R-1,B0PAR00001,Resin family,Waves RX,resin,US,24.99,2025-03-01,https://example.com/r1.jpg\r\n";
+
+        $up = $this->as($this->lead)->post('/api/data-feeder/imports?client=acme', ['importType' => 'products', 'source' => 'generic', 'file' => $this->csvFile($csv, 'catalog.csv')])
+            ->assertCreated()->assertJsonPath('headerRow', 1);
+        $this->assertSame(['mapped' => 11], collect($up->json('columns'))->countBy('status')->all());
+
+        $id = $up->json('id');
+        $preview = $this->as($this->lead)->postJson("/api/data-feeder/imports/$id/preview?client=acme", [])->assertOk()->assertJsonPath('counts.valid', 1);
+        $this->as($this->lead)->postJson("/api/data-feeder/imports/$id/confirm?client=acme", ['previewHash' => $preview->json('previewHash')])->assertOk();
+        $this->assertDatabaseHas('products', ['asin' => 'B0NEW00001', 'brand' => 'Waves RX', 'category' => 'resin', 'launch_date' => '2025-03-01', 'image_url' => 'https://example.com/r1.jpg']);
+        $this->assertDatabaseHas('products', ['asin' => 'B0PAR00001', 'is_parent' => true, 'title' => 'Resin family']);
+    }
+
     public function test_catalog_file_adds_products_and_never_overwrites(): void
     {
         $this->as($this->lead)->postJson('/api/products?client=acme', ['asin' => 'B0OLD00001', 'title' => 'Existing', 'listings' => ['US' => 10]])->assertCreated();

@@ -11,6 +11,7 @@ const canManage = useCan('feeder.products')
 const canImport = useCan('feeder.import')
 const addOpen = ref(false)
 const importTo = { path: '/data-feeder/import', query: { type: 'products' } }
+const TEMPLATE = '/templates/product-catalog-template.csv'
 
 const view = useLocalStorage<'grid' | 'list'>('products:view', 'grid', { initOnMounted: true })
 const searchInput = ref('')
@@ -167,6 +168,16 @@ const columns: DataColumn<ProductCard>[] = [
         "
       >
         <div class="flex flex-wrap justify-center gap-2">
+          <UButton
+            v-if="canImport"
+            :href="TEMPLATE"
+            download="product-catalog-template.csv"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            icon="i-lucide-download"
+            label="Download template"
+          />
           <UButton
             v-if="canImport"
             :to="importTo"
