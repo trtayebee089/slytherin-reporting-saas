@@ -37,6 +37,8 @@ enum Permission: string
     case FeederConfirm = 'feeder.confirm';
     case FeederCogs = 'feeder.cogs';
     case FeederFees = 'feeder.fees';
+    // Add and edit products, and confirm product catalog imports
+    case FeederProducts = 'feeder.products';
 
     // Server-only
     case ProductsNotes = 'products.notes';

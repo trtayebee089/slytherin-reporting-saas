@@ -7,6 +7,10 @@ useHead({ title: 'Products' })
 
 const filters = useFiltersStore()
 const periodLabel = usePeriodLabel()
+const canManage = useCan('feeder.products')
+const canImport = useCan('feeder.import')
+const addOpen = ref(false)
+const importTo = { path: '/data-feeder/import', query: { type: 'products' } }
 
 const view = useLocalStorage<'grid' | 'list'>('products:view', 'grid', { initOnMounted: true })
 const searchInput = ref('')
@@ -73,7 +77,25 @@ const columns: DataColumn<ProductCard>[] = [
 
 <template>
   <div class="flex flex-col gap-6">
-    <PageHeader title="Products" :subtitle="periodLabel" />
+    <PageHeader title="Products" :subtitle="periodLabel">
+      <template v-if="canManage || canImport" #actions>
+        <UButton
+          v-if="canImport"
+          :to="importTo"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-file-up"
+          label="Import products"
+        />
+        <UButton
+          v-if="canManage"
+          icon="i-lucide-plus"
+          label="Add product"
+          @click="addOpen = true"
+        />
+      </template>
+    </PageHeader>
+    <ProductFormModal v-if="canManage" v-model:open="addOpen" @saved="refresh()" />
 
     <div class="flex flex-wrap items-center gap-2">
       <UInput
@@ -133,6 +155,37 @@ const columns: DataColumn<ProductCard>[] = [
         <SkeletonCard v-for="i in 8" :key="i" variant="kpi" />
       </div>
     </template>
+
+    <div v-else-if="!data.items.length && !search" class="card">
+      <EmptyState
+        icon="i-lucide-package-plus"
+        title="No products in this catalog yet"
+        :description="
+          canManage || canImport
+            ? 'Until the Amazon catalog is connected, add products by hand or import a CSV/XLSX catalog (ASIN, title, SKU, parent ASIN, marketplace, price…).'
+            : 'Products appear here once the agency adds this client\'s catalog.'
+        "
+      >
+        <div class="flex flex-wrap justify-center gap-2">
+          <UButton
+            v-if="canImport"
+            :to="importTo"
+            color="neutral"
+            variant="outline"
+            size="sm"
+            icon="i-lucide-file-up"
+            label="Import products"
+          />
+          <UButton
+            v-if="canManage"
+            size="sm"
+            icon="i-lucide-plus"
+            label="Add product"
+            @click="addOpen = true"
+          />
+        </div>
+      </EmptyState>
+    </div>
 
     <div v-else-if="!items.length" class="card">
       <EmptyState

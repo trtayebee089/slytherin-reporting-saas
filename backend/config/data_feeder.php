@@ -108,6 +108,29 @@ return [
             ],
             'ignored' => [],
         ],
+
+        // The product catalog (until the SP-API catalog integration exists): one row per ASIN, or
+        // per ASIN and marketplace when prices differ. Imports only add (docs/data-feeder.md).
+        'products' => [
+            'label' => 'Product catalog',
+            'table' => 'products',
+            'period' => 'none',
+            'requires' => [],
+            'fields' => [
+                'asin' => ['type' => 'asin', 'required' => true, 'label' => 'ASIN', 'aliases' => ['ASIN', 'Child ASIN', '(Child) ASIN']],
+                'title' => ['type' => 'text', 'required' => true, 'label' => 'Title', 'aliases' => ['Title', 'Product Title', 'Product Name', 'Item Name', 'Name', 'Product']],
+                'sku' => ['type' => 'text', 'required' => false, 'label' => 'SKU', 'aliases' => ['SKU', 'Seller SKU', 'MSKU']],
+                'parent_asin' => ['type' => 'asin', 'required' => false, 'label' => 'Parent ASIN', 'aliases' => ['Parent ASIN', '(Parent) ASIN']],
+                'parent_title' => ['type' => 'text', 'required' => false, 'label' => 'Parent title', 'aliases' => ['Parent Title', 'Parent Name']],
+                'brand' => ['type' => 'text', 'required' => false, 'label' => 'Brand', 'aliases' => ['Brand']],
+                'category' => ['type' => 'text', 'required' => false, 'label' => 'Category', 'aliases' => ['Category', 'Product Category']],
+                'marketplace' => ['type' => 'dashboard_marketplace', 'required' => false, 'label' => "Marketplace (blank = all of the client's)", 'aliases' => ['Marketplace', 'Market', 'Country']],
+                'price' => $money + ['required' => false, 'label' => 'Price (local currency)', 'aliases' => ['Price', 'Your Price', 'Sale Price', 'Listing Price']],
+                'launch_date' => ['type' => 'date', 'required' => false, 'label' => 'Launch date', 'aliases' => ['Launch Date', 'Open Date', 'Release Date']],
+                'image_url' => ['type' => 'url', 'required' => false, 'label' => 'Image URL', 'aliases' => ['Image URL', 'Image', 'Main Image', 'Image Link']],
+            ],
+            'ignored' => [],
+        ],
     ],
 
     // When several sources imported the same marketplace day, reports use the first one listed
@@ -124,13 +147,13 @@ return [
         ],
         'sellerboard' => [
             'label' => 'Sellerboard',
-            'types' => ['marketplace_period_metrics', 'product_costs'],
+            'types' => ['marketplace_period_metrics', 'product_costs', 'products'],
             'header_markers' => ['Sales', 'Units'],
             'note' => 'Flat table: one row per marketplace (and optionally per period). The Sellerboard dashboard block layout must be flattened first; no native Sellerboard export sample has been provided.',
         ],
         'generic' => [
             'label' => 'Other / generic CSV or XLSX',
-            'types' => ['marketplace_daily_metrics', 'marketplace_period_metrics', 'product_costs'],
+            'types' => ['marketplace_daily_metrics', 'marketplace_period_metrics', 'product_costs', 'products'],
             'header_markers' => [],
             'note' => 'Any flat table. Map each column in the preview step.',
         ],

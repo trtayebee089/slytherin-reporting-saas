@@ -50,6 +50,10 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         ->whereIn('level', ['campaigns', 'ad-groups', 'targets', 'search-terms'])
         ->middleware('permission:advertising.view');
     Route::get('products', [ProductController::class, 'index'])->middleware('permission:products.view');
+    // Manual catalog maintenance (until the SP-API catalog integration exists)
+    Route::post('products', [ProductController::class, 'store'])->middleware('permission:feeder.products');
+    Route::get('products/{asin}/catalog', [ProductController::class, 'catalog'])->where('asin', '[A-Za-z0-9]{10}')->middleware('permission:feeder.products');
+    Route::patch('products/{asin}', [ProductController::class, 'update'])->where('asin', '[A-Za-z0-9]{10}')->middleware('permission:feeder.products');
     Route::get('products/{asin}', [ProductController::class, 'show'])
         ->where('asin', '[A-Za-z0-9]{10}')
         ->middleware('permission:products.view');

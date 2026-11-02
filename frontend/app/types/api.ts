@@ -461,7 +461,8 @@ export interface ProductCard {
   imageUrl: string | null
   /** Category used for the image placeholder icon */
   category: string
-  price: number
+  /** Listing price in the marketplace's currency; null when not known yet */
+  price: number | null
   rating: number
   reviewCount: number
   bsr: number | null
@@ -1006,16 +1007,55 @@ export interface UpdateClientRequest {
 /** PUT /settings/goals */
 export type UpdateGoalsRequest = MonthlyGoal[]
 
+/* ─────────────────────── Product catalog (manual) ─────────────────────── */
+
+/** GET /products/:asin/catalog, and the result of POST /products and PATCH /products/:asin */
+export interface CatalogProduct {
+  asin: string
+  title: string
+  sku: string | null
+  parentAsin: string | null
+  brand: string | null
+  category: string
+  imageUrl: string | null
+  launchDate: string | null
+  /** Marketplaces the product is listed in → price in local currency (null = unknown) */
+  listings: Partial<Record<MarketplaceCode, number | null>>
+}
+
+/** POST /products (asin and listings required) and PATCH /products/:asin (all optional, no asin) */
+export interface SaveProductRequest {
+  asin?: string
+  title?: string
+  sku?: string | null
+  parentAsin?: string | null
+  /** Title for a parent ASIN that is not in the catalog yet */
+  parentTitle?: string | null
+  brand?: string | null
+  category?: string | null
+  imageUrl?: string | null
+  launchDate?: string | null
+  listings?: Partial<Record<MarketplaceCode, number | null>>
+}
+
 /* ───────────────────────────── Data Feeder ───────────────────────────── */
 
 export type ImportType =
-  'marketplace_daily_metrics' | 'marketplace_period_metrics' | 'product_costs'
+  'marketplace_daily_metrics' | 'marketplace_period_metrics' | 'product_costs' | 'products'
 export type ImportSource = 'scale_insights' | 'sellerboard' | 'generic'
 export type ImportStatus = 'uploaded' | 'preview_ready' | 'committed' | 'failed'
 export type ImportRowStatus =
   'valid' | 'invalid' | 'duplicate' | 'identical' | 'conflict' | 'imported'
 export type ImportFieldType =
-  'date' | 'money' | 'integer' | 'currency' | 'market' | 'dashboard_marketplace' | 'asin' | 'text'
+  | 'date'
+  | 'money'
+  | 'integer'
+  | 'currency'
+  | 'market'
+  | 'dashboard_marketplace'
+  | 'asin'
+  | 'text'
+  | 'url'
 export type DateFormatChoice = 'auto' | 'm/d/Y' | 'd/m/Y'
 
 /** GET /data-feeder/meta → what can be imported and recorded */

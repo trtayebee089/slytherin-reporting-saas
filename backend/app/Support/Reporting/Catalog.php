@@ -21,7 +21,7 @@ final class Catalog
     /** @var list<array{product: Product, children: list<Product>}> */
     public readonly array $parents;
 
-    /** @var array<int, array<string, float>> product id => marketplace => price */
+    /** @var array<int, array<string, ?float>> product id => marketplace => price (null = unknown) */
     public readonly array $prices;
 
     public function __construct(public readonly Client $client)
@@ -45,7 +45,7 @@ final class Catalog
             ->where('active', true)
             ->get(['product_id', 'marketplace', 'price']);
         foreach ($rows as $row) {
-            $prices[$row->product_id][$row->marketplace] = (float) $row->price;
+            $prices[$row->product_id][$row->marketplace] = $row->price === null ? null : (float) $row->price;
         }
         $this->prices = $prices;
     }
@@ -62,9 +62,10 @@ final class Catalog
         return (bool) array_intersect($this->marketplacesOf($product), $mps);
     }
 
-    public function price(Product $product, string $mp): float
+    /** Listing price, or null when unknown (added by hand without a price) or not listed */
+    public function price(Product $product, string $mp): ?float
     {
-        return $this->prices[$product->id][$mp] ?? 0.0;
+        return $this->prices[$product->id][$mp] ?? null;
     }
 
     public function find(string $asin): ?Product

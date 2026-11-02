@@ -33,6 +33,7 @@ class ImportService
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly CostService $costs,
+        private readonly CatalogService $catalog,
     ) {}
 
     /* ───────────── Upload & inspection ───────────── */
@@ -453,6 +454,7 @@ class ImportService
         return match ($batch->import_type) {
             'marketplace_daily_metrics' => 'marketplace and date',
             'marketplace_period_metrics' => 'marketplace and period',
+            'products' => 'ASIN and marketplace',
             default => 'product, marketplace and effective date',
         };
     }
@@ -467,6 +469,7 @@ class ImportService
             'market' => ValueParser::market($cell),
             'dashboard_marketplace' => ValueParser::dashboardMarketplace($cell),
             'asin' => ValueParser::asin($cell),
+            'url' => ValueParser::url($cell),
             default => ValueParser::text($cell),
         };
     }
@@ -524,6 +527,31 @@ class ImportService
 
                 return ["$market|$start|$end", $record, $warnings];
 
+            case 'products':
+                $client = $batch->client;
+                // A marketplace column wins; else the marketplace chosen for the whole file; else all of the client's
+                $marketplace = $v['marketplace'] ?? $batch->market;
+                if ($marketplace && ! in_array($marketplace, $client->marketplaceCodes(), true)) {
+                    throw new InvalidArgumentException("Marketplace: {$client->name} does not sell in $marketplace");
+                }
+                $mps = $marketplace ? [$marketplace] : $client->marketplaceCodes();
+                if (($v['price'] ?? null) !== null && ! $marketplace && count($mps) > 1) {
+                    throw new InvalidArgumentException('Price: prices are in local currency, so a row with a price needs a marketplace');
+                }
+                if (($v['price'] ?? null) !== null && bccomp((string) $v['price'], '0', 4) < 0) {
+                    throw new InvalidArgumentException('Price cannot be negative');
+                }
+                if (($v['parent_asin'] ?? null) !== null && $v['parent_asin'] === $v['asin']) {
+                    throw new InvalidArgumentException('Parent ASIN: a product cannot be its own parent');
+                }
+                $record = ['asin' => $v['asin']];
+                foreach ([...CatalogService::FIELDS, 'parent_title'] as $f) {
+                    $record[$f] = $v[$f] ?? null;
+                }
+                $record['listings'] = array_fill_keys($mps, CatalogService::price($v['price'] ?? null));
+
+                return [$v['asin'].'|'.implode(',', $mps), $record, $warnings];
+
             default: // product_costs
                 $product = $this->product($batch->client_id, $v['asin'] ?? null, $v['sku'] ?? null);
                 $marketplace = $v['marketplace'] ?? null;
@@ -572,6 +600,23 @@ class ImportService
     {
         $valid = array_keys(array_filter($rows, fn ($r) => $r['status'] === 'valid'));
         foreach (array_chunk($valid, 500) as $chunk) {
+            if ($batch->import_type === 'products') {
+                $stored = $this->catalog->stored($batch->client_id, array_map(fn ($i) => $rows[$i]['values']['asin'], $chunk));
+                foreach ($chunk as $i) {
+                    $s = $stored[$rows[$i]['values']['asin']] ?? null;
+                    $diff = CatalogService::differences($rows[$i]['values'], $s);
+                    if ($diff) {
+                        $rows[$i]['status'] = 'conflict';
+                        $rows[$i]['errors'][] = 'Already in the catalog with different values ('.implode(', ', $diff).'); not overwritten (edit the product instead)';
+                    } elseif ($s && ! CatalogService::missingListings($rows[$i]['values'], $s)) {
+                        $rows[$i]['status'] = 'identical';
+                    } elseif ($s) {
+                        $rows[$i]['warnings'][] = 'Already in the catalog; adds the listing in '.implode(', ', CatalogService::missingListings($rows[$i]['values'], $s));
+                    }
+                }
+
+                continue;
+            }
             $existing = $this->existing($batch, array_map(fn ($i) => $rows[$i]['values'], $chunk));
             foreach ($chunk as $i) {
                 $stored = $existing[$rows[$i]['key']] ?? null;
@@ -677,9 +722,33 @@ class ImportService
                     ->chunkById(500, function ($chunk) use ($batch, $user, &$imported, &$identical, &$conflicts) {
                         $records = $chunk->map(fn ($r) => $r->values)->all();
                         // Re-check under lock: another import may have stored the same facts since preview
-                        $existing = $this->existing($batch, $records, true);
+                        $existing = $batch->import_type === 'products' ? [] : $this->existing($batch, $records, true);
                         $insert = [];
                         foreach ($chunk as $row) {
+                            if ($batch->import_type === 'products') {
+                                // Row by row: an earlier row of this file may have added the same ASIN
+                                $v = $row->values;
+                                $stored = $this->catalog->stored($batch->client_id, [$v['asin']], true)[$v['asin']] ?? null;
+                                $diff = CatalogService::differences($v, $stored);
+                                if ($diff || ($stored && ! CatalogService::missingListings($v, $stored))) {
+                                    $row->forceFill(['status' => $diff ? 'conflict' : 'identical', 'errors' => $diff ? ['In the catalog with different values ('.implode(', ', $diff).'); not overwritten'] : null])->save();
+                                    $diff ? $conflicts++ : $identical++;
+
+                                    continue;
+                                }
+                                try {
+                                    $this->catalog->add($batch->client, $v, $user, 'import', $batch);
+                                } catch (ValidationException $e) {
+                                    $row->forceFill(['status' => 'conflict', 'errors' => array_merge(...array_values($e->errors()))])->save();
+                                    $conflicts++;
+
+                                    continue;
+                                }
+                                $row->forceFill(['status' => 'imported'])->save();
+                                $imported++;
+
+                                continue;
+                            }
                             if (isset($existing[$row->natural_key])) {
                                 $diff = $this->differences($batch, $row->values, $existing[$row->natural_key]);
                                 $row->forceFill(['status' => $diff ? 'conflict' : 'identical', 'errors' => $diff ? ['Stored by another import after the preview ('.implode(', ', $diff).'); not overwritten'] : null])->save();

@@ -218,6 +218,17 @@ final class ValueParser
         return $s;
     }
 
+    /** An http(s) URL (product images) */
+    public static function url(mixed $v): string
+    {
+        $s = self::text($v, 500);
+        if (! filter_var($s, FILTER_VALIDATE_URL) || ! preg_match('#^https?://#i', $s)) {
+            throw new InvalidArgumentException('is not an http(s) URL');
+        }
+
+        return $s;
+    }
+
     /** Header text normalized for alias matching */
     public static function headerKey(mixed $v): string
     {

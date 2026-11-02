@@ -41,6 +41,7 @@ enum Role: string
                 Permission::FeederConfirm,
                 Permission::FeederCogs,
                 Permission::FeederFees,
+                Permission::FeederProducts,
             ),
             self::ClientViewer => [
                 Permission::OverviewView,

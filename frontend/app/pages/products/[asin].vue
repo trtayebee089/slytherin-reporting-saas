@@ -1,6 +1,8 @@
 <script setup lang="ts">
 const route = useRoute()
 const filters = useFiltersStore()
+const canManage = useCan('feeder.products')
+const editOpen = ref(false)
 
 const asin = computed(() => String(route.params.asin).toUpperCase())
 const { data, pending, error, refresh } = useProductDetail(asin)
@@ -18,7 +20,7 @@ const backTo = computed(() => ({ path: '/products', query: filters.urlQuery }))
 
 <template>
   <div class="flex flex-col gap-6">
-    <div>
+    <div class="flex items-center justify-between gap-2">
       <UButton
         :to="backTo"
         color="neutral"
@@ -28,7 +30,17 @@ const backTo = computed(() => ({ path: '/products', query: filters.urlQuery }))
         label="All products"
         class="px-0"
       />
+      <UButton
+        v-if="canManage && detail"
+        color="neutral"
+        variant="outline"
+        size="sm"
+        icon="i-lucide-pencil"
+        label="Edit product"
+        @click="editOpen = true"
+      />
     </div>
+    <ProductFormModal v-if="canManage" v-model:open="editOpen" :asin="asin" @saved="refresh()" />
 
     <div v-if="notFound" class="card">
       <EmptyState

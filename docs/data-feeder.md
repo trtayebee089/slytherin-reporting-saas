@@ -23,6 +23,7 @@ Amazon SP-API, Amazon Ads, Google Sheets, ClickUp and AI integrations still need
 | `feeder.confirm`: confirm an import (makes data reportable)                     |   ✓   |     ✓     |    –    |       –       |
 | `feeder.cogs`: create or correct product costs                                  |   ✓   |     ✓     |    –    |       –       |
 | `feeder.fees`: record, correct and void fees                                    |   ✓   |     ✓     |    –    |       –       |
+| `feeder.products`: add and edit products by hand (Products page)                |   ✓   |     ✓     |    –    |       –       |
 
 Every call is scoped by `?client=`; an import, cost or fee of another client is "not found".
 **Please confirm** that analysts should prepare but not confirm imports, and should not edit
@@ -123,6 +124,27 @@ Columns: ASIN or SKU (one required), Marketplace (blank = default for all), Unit
 Currency, Effective From, optional Supplier Cost, Notes, Reference. Imported costs follow the
 same rules as manual ones (below); an existing cost with the same product, marketplace and date
 is reported as identical or conflict, **never overwritten**.
+
+### Product catalog import (`products`)
+
+Until the Amazon catalog (SP-API) is connected, products come from **Products › Add product**
+(one at a time) or **Products › Import products** (this import type, source "Other / generic"
+or Sellerboard). Columns: ASIN and Title (required); optional SKU, Parent ASIN, Parent Title,
+Brand, Category, Marketplace, Price (local currency), Launch Date, Image URL (http/https).
+
+- One row per ASIN, or per ASIN and marketplace when prices differ. Without a Marketplace
+  column the marketplace chosen for the whole file applies; without either, the product is
+  listed in every marketplace of the client. A row with a price needs a marketplace when the
+  client sells in more than one (prices are local currency).
+- A parent ASIN that is not in the catalog is created as a parent row, titled from Parent
+  Title, else "Parent &lt;ASIN&gt;".
+- Imports **only add**: new products, and listings in marketplaces a stored product is not
+  listed in yet. A stored product with different values (title, SKU, price…) is a conflict and
+  is never overwritten; correct it with **Edit product** on the product page (audited as
+  `product.updated`).
+- An unknown price is stored empty and shown as "–", never as 0.
+- Products appear on every page once listed; sales, ads and stock per ASIN stay empty until a
+  per-ASIN source exists (the Scale Insights export is marketplace totals only).
 
 ## Product COGS (effective-dated)
 

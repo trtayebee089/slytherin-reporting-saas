@@ -36,12 +36,14 @@ export const PERMISSIONS = [
   'settings.clients',
   'settings.connections',
   'settings.goals',
-  // Data Feeder: view everything, prepare imports, confirm imports, edit COGS, edit fees
+  // Data Feeder: view everything, prepare imports, confirm imports, edit COGS, edit fees,
+  // add and edit products
   'feeder.view',
   'feeder.import',
   'feeder.confirm',
   'feeder.cogs',
   'feeder.fees',
+  'feeder.products',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -62,6 +64,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
         'feeder.confirm',
         'feeder.cogs',
         'feeder.fees',
+        'feeder.products',
       ].includes(p),
   ),
   client_viewer: [

@@ -113,11 +113,14 @@ empty until the SP-API and Ads integrations exist.
 
 ### Added endpoints (not in the original 42)
 
-| Method & path                 | Purpose                                                                                                                                                                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /auth/forgot-password`  | `{ email }` → always `{ ok, message }`; sends a reset link when the account exists                                                                                                                                      |
-| `POST /auth/reset-password`   | `{ token, email, password, password_confirmation }` → `{ ok }`; activates invited users (invitation links last 72 h)                                                                                                    |
-| `PATCH /settings/clients/:id` | `UpdateClientRequest` `{ name?, timezone?, sellerIds? }` → `Client`; admin only (`settings.clients`). Seller IDs only for the client's marketplaces, `A` + 7–19 letters/digits, upper-cased; `null` or blank clears one |
+| Method & path                 | Purpose                                                                                                                                                                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /auth/forgot-password`  | `{ email }` → always `{ ok, message }`; sends a reset link when the account exists                                                                                                                                                |
+| `POST /auth/reset-password`   | `{ token, email, password, password_confirmation }` → `{ ok }`; activates invited users (invitation links last 72 h)                                                                                                              |
+| `POST /products`              | `SaveProductRequest` (`asin`, `title`, `listings: { US: 24.99 \| null }` required) → `CatalogProduct` (201); `feeder.products` (A, TL); 409 when the ASIN is already in the catalog; a new parent ASIN is created as a parent row |
+| `GET /products/:asin/catalog` | → `CatalogProduct` (editable fields and listing prices); `feeder.products`                                                                                                                                                        |
+| `PATCH /products/:asin`       | `SaveProductRequest` without `asin` → `CatalogProduct`; given fields replace stored ones (`null` clears optional ones); listings are added or re-priced, never removed; audited                                                   |
+| `PATCH /settings/clients/:id` | `UpdateClientRequest` `{ name?, timezone?, sellerIds? }` → `Client`; admin only (`settings.clients`). Seller IDs only for the client's marketplaces, `A` + 7–19 letters/digits, upper-cased; `null` or blank clears one           |
 
 ### Data Feeder (added; details in [data-feeder.md](data-feeder.md))
 
@@ -151,13 +154,14 @@ in `frontend/app/types/api.ts`. All are implemented in Laravel and persisted in 
 
 ### Contract changes in this round
 
-| Change                                                                                                               | Compatible?                                                 |
-| -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `ProfitResponse.cogsCoverage` added                                                                                  | Yes (new field)                                             |
-| `Client.sellerIds` added (Amazon seller ID per marketplace, nullable); optional `sellerIds` on `CreateClientRequest` | Yes (new field)                                             |
-| Mock API (`/api/mock`) and `NUXT_PUBLIC_USE_MOCKS` removed                                                           | The front end always calls the Laravel API                  |
-| `PUT /alerts/rules/:id` now admin-only (`alerts.rules`)                                                              | Narrower access; the UI hides rule editing from other roles |
-| Comparisons before the first loaded day return `null` previous/change                                                | Values were already nullable in the contract                |
+| Change                                                                                                                  | Compatible?                                                 |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `ProfitResponse.cogsCoverage` added                                                                                     | Yes (new field)                                             |
+| `Client.sellerIds` added (Amazon seller ID per marketplace, nullable); optional `sellerIds` on `CreateClientRequest`    | Yes (new field)                                             |
+| Mock API (`/api/mock`) and `NUXT_PUBLIC_USE_MOCKS` removed                                                              | The front end always calls the Laravel API                  |
+| `ProductCard.price` is `number \| null` (null = price not known yet); import type `products` and field type `url` added | Yes (the UI shows "–" for null)                             |
+| `PUT /alerts/rules/:id` now admin-only (`alerts.rules`)                                                                 | Narrower access; the UI hides rule editing from other roles |
+| Comparisons before the first loaded day return `null` previous/change                                                   | Values were already nullable in the contract                |
 
 ## Contract items the UI uses that are not in the API yet
 

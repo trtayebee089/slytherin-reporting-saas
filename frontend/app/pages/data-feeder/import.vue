@@ -260,6 +260,11 @@ const stage = computed(() =>
 )
 
 onMounted(async () => {
+  // "Import products" on the Products page links here with ?type=products
+  if (route.query.type === 'products' && !route.query.id) {
+    form.importType = 'products'
+    form.source = 'generic'
+  }
   const id = route.query.id
   if (typeof id === 'string' && id) {
     try {
