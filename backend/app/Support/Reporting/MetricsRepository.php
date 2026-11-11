@@ -132,7 +132,49 @@ class MetricsRepository
             $out[(string) $row->bucket] = $facts;
         }
 
+        // Marketplace-level totals built from product rows also count the ad spend no product owns
+        if ($scope->productIds === null && in_array($by, ['none', 'date', 'marketplace'], true)) {
+            $this->addUnattributedAds($out, $scope, $range, $by);
+        }
+
         return $out;
+    }
+
+    /** Ad facts of daily_unattributed_ad_metrics (e.g. Sponsored Brands spend with no ASIN) */
+    private const UNATTRIBUTED_AD_COLUMNS = [
+        'adSpend' => 'u.ad_spend', 'adSales' => 'u.ad_sales', 'adOrders' => 'u.ad_orders', 'clicks' => 'u.clicks',
+        'impressions' => 'u.impressions', 'sales' => 'u.sales',
+    ];
+
+    private function addUnattributedAds(array &$out, Scope $scope, DateRange $range, string $by): void
+    {
+        $key = ['none' => "'*'", 'date' => 'u.date', 'marketplace' => 'u.marketplace'][$by];
+        $selects = [];
+        foreach (self::UNATTRIBUTED_AD_COLUMNS as $field => $expr) {
+            $money = in_array($field, Facts::MONEY, true) && $scope->toUsd;
+            $selects[] = sprintf('SUM(%s%s) AS `%s`', $expr, $money ? ' * mk.usd_rate' : '', $field);
+        }
+        $query = DB::table('daily_unattributed_ad_metrics as u')
+            ->where('u.client_id', $scope->clientId)
+            ->whereIn('u.marketplace', $scope->marketplaces)
+            ->whereBetween('u.date', [$range->from, $range->to])
+            ->selectRaw($key.' AS bucket, COUNT(*) AS n, '.implode(', ', $selects));
+        if ($scope->toUsd) {
+            $query->join('marketplaces as mk', 'mk.code', '=', 'u.marketplace');
+        }
+        if ($by !== 'none') {
+            $query->groupByRaw($key);
+        }
+        foreach ($query->get() as $row) {
+            if ((int) $row->n === 0) {
+                continue;
+            }
+            $bucket = (string) $row->bucket;
+            $out[$bucket] ??= Facts::empty();
+            foreach (array_keys(self::UNATTRIBUTED_AD_COLUMNS) as $field) {
+                $out[$bucket][$field] += (float) ($row->{$field} ?? 0);
+            }
+        }
     }
 
     /** Marketplace-level questions for a client with imported totals are answered from them */

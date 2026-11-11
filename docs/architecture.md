@@ -143,6 +143,7 @@ clients ─┬─ client_marketplaces
          ├─ review_documents ─ review_sections ─┬─ review_section_versions
          │                                       └─ review_comments (threaded)
          ├─ workspace_tasks, marketplace_notes, activity_logs, ask_queries
+         ├─ shopify_daily_metrics, shopify_period_costs (Shopify store reporting)
          └─ data_connections, sync_runs
 personal_access_tokens, password_reset_tokens (auth)
 ```
@@ -239,7 +240,7 @@ already has the tables and idempotency keys they will write to.
 | Google Sheets                    | COGS (`daily_product_metrics.cogs`), goals import                                                                                                                                                                              | Service account or OAuth, the sheet layout                                                  |
 | ClickUp                          | `workspace_tasks` sync, "Create ClickUp task", alert channel `clickup`                                                                                                                                                         | API token, list mapping per client                                                          |
 | Notifications                    | Slack and email for alert rules, digests, review events                                                                                                                                                                        | Slack app or webhook, mail provider (`MAIL_*`)                                              |
-| AI (Ask the Data, review drafts) | Replace the rule-based `AskService` and the template drafts                                                                                                                                                                    | Model provider decision, prompt and grounding design, data-access guardrails                |
+| AI (Ask the Data, review drafts) | Ask: OpenAI (`App\Services\Ask\OpenAiAskModel`, active with `OPENAI_API_KEY`, model `OPENAI_MODEL`; it only words answers from figures the API computed). Review drafts: replace the templates                                                                                                                                                                    | Model provider decision, prompt and grounding design, data-access guardrails                |
 | Data connections (OAuth)         | `POST /settings/connections/:id/reconnect` (501 today), `data_connections`, `sync_runs`                                                                                                                                        | All of the above                                                                            |
 | FX rates                         | Daily rates instead of fixed `marketplaces.usd_rate`                                                                                                                                                                           | Rate source                                                                                 |
 

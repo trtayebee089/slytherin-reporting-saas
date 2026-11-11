@@ -98,7 +98,7 @@ class ImportController extends Controller
     {
         $batch = $this->batch($request, $id);
         $data = $request->validate([
-            'status' => ['nullable', 'string', 'regex:/^(valid|invalid|duplicate|identical|conflict|imported)(,(valid|invalid|duplicate|identical|conflict|imported))*$/'],
+            'status' => ['nullable', 'string', 'regex:/^(valid|invalid|duplicate|identical|conflict|imported|replaced)(,(valid|invalid|duplicate|identical|conflict|imported|replaced))*$/'],
             'page' => ['nullable', 'integer', 'min:1'],
             'pageSize' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);

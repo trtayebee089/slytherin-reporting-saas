@@ -26,7 +26,8 @@ use Throwable;
  *
  * Row outcomes: valid (will import), invalid (rejected with reasons), duplicate (same natural key
  * earlier in the file), identical (already stored with the same values: skipped, so replays are
- * idempotent), conflict (already stored with different values: never overwritten), imported.
+ * idempotent), conflict (already stored with different values: never overwritten), imported,
+ * replaced (tool exports only: overridden by a later row of the same key in the file; not an error).
  */
 class ImportService
 {
@@ -265,6 +266,7 @@ class ImportService
         $this->assertMappingUsable($batch);
         $batch->save();
 
+        self::allowLongRun();
         $result = $this->validateRows($batch);
 
         DB::transaction(function () use ($batch, $result) {
@@ -298,6 +300,19 @@ class ImportService
         $this->audit->log($batch->client_id, $user, 'import.previewed', 'import_batch', $batch->id, null, $this->counts($batch), ['mappingVersion' => $batch->mapping_version]);
 
         return $batch->refresh();
+    }
+
+    /**
+     * Large exports (a year of per-ASIN rows is ~60,000 rows) take a minute to validate or store:
+     * lift PHP's time limit and finish even if the browser gives up waiting. Confirmation is one
+     * transaction, so it either lands completely or not at all.
+     */
+    private static function allowLongRun(): void
+    {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(600);
+        }
+        ignore_user_abort(true);
     }
 
     public function previewHash(ImportBatch $batch): string
@@ -335,6 +350,17 @@ class ImportService
                 if (! $batch->market || ! isset($markets[$batch->market])) {
                     $errors['market'] = 'Choose the marketplace this file covers.';
                 }
+                // A per-product export has many rows per day: as marketplace totals only one would survive
+                if (in_array(ValueParser::headerKey('ASIN'), array_map(fn ($c) => ValueParser::headerKey($c), $columns), true)) {
+                    $errors['importType'] = 'This file has one row per product (it has an ASIN column). Import it as "Product daily metrics (per ASIN)": as marketplace totals only one product per day would be kept.';
+                }
+                break;
+            case 'product_daily_metrics':
+                if (! $batch->market || ! isset($markets[$batch->market])) {
+                    $errors['market'] = 'Choose the marketplace this file covers.';
+                } elseif (! in_array($batch->market, $batch->client->marketplaceCodes(), true)) {
+                    $errors['market'] = "{$batch->client->name} does not sell in {$batch->market}. Add the marketplace in Settings › Clients first.";
+                }
                 break;
             case 'marketplace_period_metrics':
                 if (! isset($batch->mapping['market']) && ! $batch->market) {
@@ -345,6 +371,19 @@ class ImportService
                 }
                 if ($batch->period_start && $batch->period_end && $batch->period_start->gt($batch->period_end)) {
                     $errors['periodEnd'] = 'The period ends before it starts.';
+                }
+                break;
+            case 'shopify_period_costs':
+                $m = $batch->mapping ?? [];
+                if (! isset($m['date']) && (! isset($m['period_start']) || ! isset($m['period_end'])) && (! $batch->period_start || ! $batch->period_end)) {
+                    $errors['periodStart'] = 'Map a day column, or the period columns, or enter the period start and end.';
+                }
+                if ($batch->period_start && $batch->period_end && $batch->period_start->gt($batch->period_end)) {
+                    $errors['periodEnd'] = 'The period ends before it starts.';
+                }
+                $amounts = array_diff(array_keys($fields), ['date', 'period_start', 'period_end', 'currency', 'meta_cpc', 'meta_ctr', 'ad_set_name']);
+                if (! array_intersect($amounts, array_keys($m))) {
+                    $errors['mapping.meta_ad_spend'] = 'Map at least one amount column (ad results or costs).';
                 }
                 break;
             case 'product_costs':
@@ -368,13 +407,16 @@ class ImportService
         $columns = $batch->columns;
         $rows = [];
         $seenKeys = [];
+        $adSets = [];
         $skipped = 0;
+        $amountColumns = array_values(array_intersect_key($batch->mapping ?? [], array_flip(config("data_feeder.types.{$batch->import_type}.skip_rows_without", []))));
 
         foreach ($this->reader($batch)->rows($batch->sheet_name, $limits['max_columns']) as $n => $cells) {
             if ($n <= $batch->header_row) {
                 continue;
             }
-            if ($this->isBlank($cells) || $this->isHeaderRepeat($cells, $columns)) {
+            $unfilled = $amountColumns && ! array_filter($amountColumns, fn ($i) => ! ValueParser::isEmpty($cells[$i] ?? null));
+            if ($unfilled || $this->isBlank($cells) || $this->isHeaderRepeat($cells, $columns)) {
                 $skipped++;
 
                 continue;
@@ -421,11 +463,45 @@ class ImportService
             }
 
             $status = $errors ? 'invalid' : 'valid';
-            if (! $errors && isset($seenKeys[$key])) {
+            $adSet = $batch->import_type === 'shopify_period_costs' ? ($parsed['ad_set_name'] ?? null) : null;
+            if (! $errors && isset($seenKeys[$key]) && $adSet !== null && ($adSets[$key] ?? null) && ! in_array($adSet, $adSets[$key], true)) {
+                // Meta export broken down by ad set / campaign: the period's figures are their sum
+                $earlier = &$rows[$seenKeys[$key]];
+                foreach ($record as $f => $val) {
+                    if (is_int($val) || is_float($val) || (is_string($val) && is_numeric($val) && ! in_array($f, ['period_start', 'period_end'], true))) {
+                        $prior = $earlier['values'][$f];
+                        $earlier['values'][$f] = match (true) {
+                            $prior === null => $val,
+                            is_int($val) && is_int($prior) => $prior + $val,
+                            default => bcadd((string) $prior, (string) $val, 4),
+                        };
+                    }
+                }
+                $adSets[$key][] = $adSet;
+                $earlier['warnings'] = array_values(array_filter($earlier['warnings'], fn ($w) => ! str_starts_with($w, 'Sum of ')));
+                $earlier['warnings'][] = 'Sum of '.count($adSets[$key]).' ad sets / campaigns for this period';
+                $earlierRow = $earlier['row'];
+                unset($earlier);
+                $rows[] = ['row' => $n, 'status' => 'replaced', 'key' => $key, 'values' => $record, 'source' => $source, 'errors' => [],
+                    'warnings' => array_merge($warnings, ["Added into row $earlierRow (same period, ad set \"$adSet\")"])];
+
+                continue;
+            }
+            if (! $errors && $adSet !== null && ! isset($seenKeys[$key])) {
+                $adSets[$key] = [$adSet];
+            }
+            if (! $errors && isset($seenKeys[$key]) && $this->replaces($batch)) {
+                // Tool exports: the later row wins, the earlier one is set aside
+                $earlier = &$rows[$seenKeys[$key]];
+                $earlier['status'] = 'replaced';
+                $earlier['warnings'][] = "Overridden by row $n (same {$this->keyLabel($batch)}; the later row is imported)";
+                unset($earlier);
+                $seenKeys[$key] = count($rows);
+            } elseif (! $errors && isset($seenKeys[$key])) {
                 $status = 'duplicate';
-                $errors[] = "Same {$this->keyLabel($batch)} as row {$seenKeys[$key]}";
+                $errors[] = "Same {$this->keyLabel($batch)} as row {$rows[$seenKeys[$key]]['row']}";
             } elseif (! $errors) {
-                $seenKeys[$key] = $n;
+                $seenKeys[$key] = count($rows);
             }
             $rows[] = ['row' => $n, 'status' => $status, 'key' => $key, 'values' => $record, 'source' => $source, 'errors' => $errors, 'warnings' => $warnings];
         }
@@ -443,17 +519,30 @@ class ImportService
             ? implode('; ', array_map(fn ($m, $c) => "$m ($c row".($c === 1 ? '' : 's').')', array_keys(array_slice($messages, 0, 5, true)), array_slice($messages, 0, 5, true)))
             : null;
         if ($skipped) {
-            $summary = trim(($summary ? "$summary. " : '')."$skipped blank or repeated header rows skipped.");
+            $summary = trim(($summary ? "$summary. " : '')."$skipped blank, unfilled or repeated header rows skipped.");
         }
 
         return ['rows' => $rows, 'summary' => $summary];
+    }
+
+    /**
+     * Tool exports (Scale Insights / Sellerboard metrics) replace what the same source stored before:
+     * a newer export of the same marketplace and day/period is the up-to-date figure.
+     * Costs and catalog rows keep their audited correction flows and are never overwritten here.
+     */
+    private function replaces(ImportBatch $batch): bool
+    {
+        return in_array($batch->import_type, ['marketplace_daily_metrics', 'product_daily_metrics', 'marketplace_period_metrics', 'shopify_daily_metrics', 'shopify_period_costs'], true);
     }
 
     private function keyLabel(ImportBatch $batch): string
     {
         return match ($batch->import_type) {
             'marketplace_daily_metrics' => 'marketplace and date',
+            'product_daily_metrics' => 'ASIN, marketplace and date',
             'marketplace_period_metrics' => 'marketplace and period',
+            'shopify_daily_metrics' => 'day',
+            'shopify_period_costs' => 'period',
             'products' => 'ASIN and marketplace',
             default => 'product, marketplace and effective date',
         };
@@ -463,12 +552,14 @@ class ImportService
     {
         return match ($type) {
             'money' => ValueParser::money($cell),
+            'ratio' => ValueParser::ratio($cell),
             'integer' => ValueParser::integer($cell),
             'date' => ValueParser::date($cell, $dateFormat),
             'currency' => ValueParser::currency($cell),
             'market' => ValueParser::market($cell),
             'dashboard_marketplace' => ValueParser::dashboardMarketplace($cell),
             'asin' => ValueParser::asin($cell),
+            'asin_or_none' => ValueParser::asinOrNone($cell),
             'url' => ValueParser::url($cell),
             default => ValueParser::text($cell),
         };
@@ -495,13 +586,53 @@ class ImportService
                 }
                 $currency = $batch->currency ?: $markets[$batch->market];
                 $record = ['market' => $batch->market, 'currency' => $currency, 'date' => $v['start_date']];
-                foreach (config('data_feeder.types.marketplace_daily_metrics.fields') as $field => $_) {
-                    if (! in_array($field, ['start_date', 'end_date'], true)) {
+                foreach (config('data_feeder.types.marketplace_daily_metrics.fields') as $field => $def) {
+                    if (! in_array($field, ['start_date', 'end_date'], true) && ! isset($def['store'])) {
                         $record[$field] = $v[$field] ?? null;
                     }
                 }
+                $record['exported_ratios'] = $this->exportedRatios('marketplace_daily_metrics', $v);
 
                 return ["{$batch->market}|{$v['start_date']}", $record, $warnings];
+
+            case 'product_daily_metrics':
+                if (($v['end_date'] ?? null) !== null && $v['end_date'] !== $v['start_date']) {
+                    throw new InvalidArgumentException('Start and end dates differ; this import expects one row per product and day');
+                }
+                foreach (['units', 'orders', 'organic_orders', 'organic_units', 'sessions', 'refund_units', 'promotions', 'ppc_orders', 'ppc_units', 'ppc_impressions', 'ppc_clicks'] as $count) {
+                    if (($v[$count] ?? 0) < 0) {
+                        throw new InvalidArgumentException(config("data_feeder.types.product_daily_metrics.fields.$count.label").' cannot be negative');
+                    }
+                }
+                if (($v['parent_asin'] ?? null) !== null && $v['parent_asin'] === $v['asin']) {
+                    $v['parent_asin'] = null; // a product without variations can list itself as "Parent"
+                }
+                // ASIN "NA": a line for no product (Sponsored Brands spend…), identified by its name
+                $unattributed = ($v['asin'] ?? null) === null;
+                if ($unattributed && ($v['title'] ?? null) === null) {
+                    throw new InvalidArgumentException('ASIN: missing (a line without an ASIN needs a name)');
+                }
+                $record = [
+                    'market' => $batch->market, 'currency' => $batch->currency ?: $markets[$batch->market], 'date' => $v['start_date'],
+                    'asin' => $v['asin'], 'parent_asin' => $v['parent_asin'] ?? null, 'sku' => $v['sku'] ?? null, 'title' => $v['title'] ?? null,
+                    'unattributed' => $unattributed,
+                ];
+                foreach (self::PRODUCT_FACTS as $column => $field) {
+                    $value = $v[$field] ?? null;
+                    // Columns the reports sum are never null (missing = 0); the extra columns keep "not exported" as null
+                    if ($value === null && in_array($column, self::PRODUCT_FACTS_NOT_NULL, true)) {
+                        $value = 0;
+                    }
+                    $isMoney = config("data_feeder.types.product_daily_metrics.fields.$field.type") === 'money';
+                    $record[$column] = $value === null ? null : ($isMoney ? self::cents($value) : (int) $value);
+                }
+                $record['exported_ratios'] = $this->exportedRatios('product_daily_metrics', $v);
+
+                if ($unattributed) {
+                    $warnings[] = 'No ASIN: stored as ad spend not attributed to a product';
+                }
+
+                return [$batch->market.'|'.($unattributed ? '~'.$v['title'] : $v['asin']).'|'.$v['start_date'], $record, $warnings];
 
             case 'marketplace_period_metrics':
                 $market = $v['market'] ?? $batch->market;
@@ -526,6 +657,54 @@ class ImportService
                 }
 
                 return ["$market|$start|$end", $record, $warnings];
+
+            case 'shopify_daily_metrics':
+                foreach (['sessions', 'orders', 'checkout_sessions', 'cart_sessions', 'returning_customers'] as $count) {
+                    if (($v[$count] ?? 0) < 0) {
+                        throw new InvalidArgumentException(config("data_feeder.types.shopify_daily_metrics.fields.$count.label").' cannot be negative');
+                    }
+                }
+                $record = ['currency' => $batch->currency ?: 'USD', 'date' => $v['date']];
+                foreach (array_keys(config('data_feeder.types.shopify_daily_metrics.fields')) as $f) {
+                    if ($f !== 'date') {
+                        $record[$f] = $v[$f] ?? null;
+                    }
+                }
+
+                return [$v['date'], $record, $warnings];
+
+            case 'shopify_period_costs':
+                $start = $v['date'] ?? $v['period_start'] ?? $batch->period_start?->toDateString();
+                $end = $v['date'] ?? $v['period_end'] ?? $batch->period_end?->toDateString();
+                if (! $start || ! $end) {
+                    throw new InvalidArgumentException('Period: a day, or a start and end, is required');
+                }
+                if ($start > $end) {
+                    throw new InvalidArgumentException('Period: ends before it starts');
+                }
+                $record = ['currency' => $v['currency'] ?? ($batch->currency ?: 'USD'), 'period_start' => $start, 'period_end' => $end];
+                // Meta exports without Clicks / Impressions: work them out from CPC (all) and CTR (all, a percent)
+                $spend = $v['meta_ad_spend'] ?? null;
+                if (($v['meta_clicks'] ?? null) === null && $spend !== null && ($v['meta_cpc'] ?? null) !== null && (float) $v['meta_cpc'] > 0) {
+                    $v['meta_clicks'] = (int) round((float) $spend / (float) $v['meta_cpc']);
+                    $warnings[] = 'Clicks (all) worked out from amount spent ÷ CPC (all)';
+                }
+                if (($v['meta_impressions'] ?? null) === null && ($v['meta_clicks'] ?? null) !== null && ($v['meta_ctr'] ?? null) !== null && (float) $v['meta_ctr'] > 0) {
+                    $v['meta_impressions'] = (int) round($v['meta_clicks'] / ((float) $v['meta_ctr'] / 100));
+                    $warnings[] = 'Impressions worked out from clicks ÷ CTR (all)';
+                }
+                $any = false;
+                foreach (array_keys(config('data_feeder.types.shopify_period_costs.fields')) as $f) {
+                    if (! in_array($f, ['date', 'period_start', 'period_end', 'currency', 'meta_cpc', 'meta_ctr', 'ad_set_name'], true)) {
+                        $record[$f] = $v[$f] ?? null;
+                        $any = $any || $record[$f] !== null;
+                    }
+                }
+                if (! $any) {
+                    throw new InvalidArgumentException('No amounts in this row');
+                }
+
+                return ["$start|$end", $record, $warnings];
 
             case 'products':
                 $client = $batch->client;
@@ -577,6 +756,106 @@ class ImportService
         }
     }
 
+    /** daily_product_metrics column => product_daily_metrics import field */
+    private const PRODUCT_FACTS = [
+        'sales' => 'sales', 'units' => 'units', 'orders' => 'orders', 'organic_orders' => 'organic_orders', 'organic_units' => 'organic_units',
+        'sessions' => 'sessions', 'refund_units' => 'refund_units', 'refunds' => 'refund_cost', 'promotion_value' => 'promotion_value',
+        'promotions' => 'promotions', 'vat' => 'vat', 'recoverable_vat_on_fees' => 'recoverable_vat_on_fees', 'referral_fees' => 'referral_fees',
+        'fba_fees' => 'fulfillment_fees', 'cogs' => 'cost_of_goods', 'ad_spend' => 'ppc_cost', 'ad_sales' => 'ppc_sales', 'ad_orders' => 'ppc_orders',
+        'ppc_units' => 'ppc_units', 'impressions' => 'ppc_impressions', 'clicks' => 'ppc_clicks', 'payout' => 'payout', 'profits' => 'profits',
+    ];
+
+    /** Fact columns the reports sum (NOT NULL in daily_product_metrics) */
+    private const PRODUCT_FACTS_NOT_NULL = [
+        'sales', 'units', 'orders', 'sessions', 'refunds', 'referral_fees', 'fba_fees', 'cogs', 'ad_spend', 'ad_sales', 'ad_orders', 'impressions', 'clicks',
+    ];
+
+    /** Amount rounded half away from zero to cents (daily_product_metrics stores 2 decimals) */
+    private static function cents(string|int|float $value): string
+    {
+        $v = (string) $value;
+        $out = bcadd($v, (str_starts_with($v, '-') ? '-' : '').'0.005', 2);
+
+        return $out === '-0.00' ? '0.00' : $out;
+    }
+
+    /** The ratio columns of one row as stored JSON (sorted keys; null when the file has none) */
+    private function exportedRatios(string $type, array $v): ?string
+    {
+        $out = [];
+        foreach (config("data_feeder.types.$type.fields") as $field => $def) {
+            if (($def['store'] ?? null) === 'exported_ratios' && ($v[$field] ?? null) !== null) {
+                $out[$field] = (string) $v[$field];
+            }
+        }
+        ksort($out);
+
+        return $out ? json_encode($out) : null;
+    }
+
+    /** An import row's values in the shape of its fact table */
+    private function storedRow(ImportBatch $batch, array $values): array
+    {
+        if ($batch->import_type !== 'product_daily_metrics') {
+            return $values;
+        }
+        $row = ['marketplace' => $values['market'], 'currency' => $values['currency'], 'date' => $values['date'], 'exported_ratios' => $values['exported_ratios']];
+        if ($values['unattributed']) {
+            $row['name'] = $values['title'];
+        }
+        foreach (array_keys(self::PRODUCT_FACTS) as $column) {
+            $row[$column] = $values[$column];
+        }
+
+        return $row;
+    }
+
+    /** The fact table an import row is stored in */
+    private function factTable(ImportBatch $batch, array $values): string
+    {
+        return ($values['unattributed'] ?? false) ? 'daily_unattributed_ad_metrics' : config("data_feeder.types.{$batch->import_type}.table");
+    }
+
+    /** @var array<string, Product> catalog products resolved while confirming, by client and ASIN */
+    private array $importedProducts = [];
+
+    /**
+     * The catalog product for an imported product row: created (with its parent) when the
+     * catalog does not have the ASIN yet, and listed in the file's marketplace when it is not.
+     * Existing catalog values are never changed.
+     */
+    private function catalogProduct(ImportBatch $batch, array $v, User $user): Product
+    {
+        $key = $batch->client_id.'|'.$v['asin'];
+        if (isset($this->importedProducts[$key])) {
+            return $this->importedProducts[$key];
+        }
+        $stored = Product::query()->where('client_id', $batch->client_id)->where('asin', $v['asin'])->first();
+        if ($stored?->is_parent) {
+            throw ValidationException::withMessages(['asin' => "ASIN {$v['asin']} is a parent ASIN in the catalog; parent ASINs have no sales of their own"]);
+        }
+        if ($stored && DB::table('product_marketplaces')->where('product_id', $stored->id)->where('marketplace', $v['market'])->exists()) {
+            return $this->importedProducts[$key] = $stored;
+        }
+        $record = [
+            'asin' => $v['asin'], 'title' => $v['title'] ?: $v['asin'], 'sku' => $v['sku'] ?? null,
+            // An existing product keeps its own parent; a new one takes the file's
+            'parent_asin' => $stored ? null : ($v['parent_asin'] ?? null),
+            'listings' => [$v['market'] => null],
+        ];
+        try {
+            $product = $this->catalog->add($batch->client, $record, $user, 'import', $batch);
+        } catch (ValidationException $e) {
+            if ($record['parent_asin'] === null) {
+                throw $e;
+            }
+            // The file's parent ASIN is a sellable product in this catalog: add the product without a parent
+            $product = $this->catalog->add($batch->client, ['parent_asin' => null] + $record, $user, 'import', $batch);
+        }
+
+        return $this->importedProducts[$key] = $product;
+    }
+
     /** @var array<string, Product|null> */
     private array $productCache = [];
 
@@ -618,12 +897,36 @@ class ImportService
                 continue;
             }
             $existing = $this->existing($batch, array_map(fn ($i) => $rows[$i]['values'], $chunk));
+            if ($batch->import_type === 'product_daily_metrics') {
+                $known = Product::query()->where('client_id', $batch->client_id)
+                    ->whereIn('asin', array_values(array_unique(array_filter(array_map(fn ($i) => $rows[$i]['values']['asin'], $chunk)))))
+                    ->pluck('is_parent', 'asin')->all();
+                foreach ($chunk as $i) {
+                    $asin = $rows[$i]['values']['asin'];
+                    if ($asin === null) {
+                        continue;
+                    } elseif (! array_key_exists($asin, $known)) {
+                        $rows[$i]['warnings'][] = "New product $asin: added to the catalog when imported";
+                    } elseif ($known[$asin]) {
+                        $rows[$i]['status'] = 'invalid';
+                        $rows[$i]['errors'][] = "ASIN $asin is a parent ASIN in the catalog; parent ASINs have no sales of their own";
+                    }
+                }
+            }
             foreach ($chunk as $i) {
+                if ($rows[$i]['status'] !== 'valid') {
+                    continue;
+                }
                 $stored = $existing[$rows[$i]['key']] ?? null;
                 if ($stored === null) {
                     continue;
                 }
                 $diff = $this->differences($batch, $rows[$i]['values'], $stored);
+                if ($diff && $this->replaces($batch)) {
+                    $rows[$i]['warnings'][] = 'Replaces the stored values ('.implode(', ', $diff).')';
+
+                    continue;
+                }
                 $rows[$i]['status'] = $diff ? 'conflict' : 'identical';
                 if ($diff) {
                     $rows[$i]['errors'][] = 'Already stored with different values ('.implode(', ', $diff).'); not overwritten';
@@ -651,12 +954,46 @@ class ImportService
                     $out[$r->market.'|'.substr((string) $r->date, 0, 10)] = (array) $r;
                 }
                 break;
+            case 'product_daily_metrics':
+                $dates = array_values(array_unique(array_column($records, 'date')));
+                $asins = array_values(array_unique(array_filter(array_column($records, 'asin'))));
+                $names = array_values(array_unique(array_column(array_filter($records, fn ($r) => $r['unattributed']), 'title')));
+                if ($asins) {
+                    $q = DB::table('daily_product_metrics as m')->join('products as p', 'p.id', '=', 'm.product_id')
+                        ->where('m.client_id', $batch->client_id)->where('m.marketplace', $records[0]['market'])
+                        ->whereIn('p.asin', $asins)->whereIn('m.date', $dates)->select('m.*', 'p.asin');
+                    foreach (($lock ? $q->lockForUpdate() : $q)->get() as $r) {
+                        $out[$r->marketplace.'|'.$r->asin.'|'.substr((string) $r->date, 0, 10)] = (array) $r;
+                    }
+                }
+                if ($names) {
+                    $q = DB::table('daily_unattributed_ad_metrics')->where('client_id', $batch->client_id)->where('marketplace', $records[0]['market'])
+                        ->whereIn('name', $names)->whereIn('date', $dates);
+                    foreach (($lock ? $q->lockForUpdate() : $q)->get() as $r) {
+                        $out[$r->marketplace.'|~'.$r->name.'|'.substr((string) $r->date, 0, 10)] = (array) $r;
+                    }
+                }
+                break;
             case 'marketplace_period_metrics':
                 $q = DB::table('marketplace_period_metrics')->where('client_id', $batch->client_id)->where('source', $batch->source)
                     ->whereIn('market', array_unique(array_column($records, 'market')))
                     ->whereIn('period_start', array_unique(array_column($records, 'period_start')));
                 foreach (($lock ? $q->lockForUpdate() : $q)->get() as $r) {
                     $out[$r->market.'|'.substr((string) $r->period_start, 0, 10).'|'.substr((string) $r->period_end, 0, 10)] = (array) $r;
+                }
+                break;
+            case 'shopify_daily_metrics':
+                $q = DB::table('shopify_daily_metrics')->where('client_id', $batch->client_id)->where('source', $batch->source)
+                    ->whereIn('date', array_column($records, 'date'));
+                foreach (($lock ? $q->lockForUpdate() : $q)->get() as $r) {
+                    $out[substr((string) $r->date, 0, 10)] = (array) $r;
+                }
+                break;
+            case 'shopify_period_costs':
+                $q = DB::table('shopify_period_costs')->where('client_id', $batch->client_id)->where('source', $batch->source)
+                    ->whereIn('period_start', array_unique(array_column($records, 'period_start')));
+                foreach (($lock ? $q->lockForUpdate() : $q)->get() as $r) {
+                    $out[substr((string) $r->period_start, 0, 10).'|'.substr((string) $r->period_end, 0, 10)] = (array) $r;
                 }
                 break;
             default:
@@ -675,6 +1012,7 @@ class ImportService
     {
         $fields = match ($batch->import_type) {
             'product_costs' => ['unit_cost', 'currency', 'supplier_cost'],
+            'product_daily_metrics' => [...array_keys(self::PRODUCT_FACTS), 'exported_ratios'],
             default => array_diff(array_keys($record), ['market', 'date', 'period_start', 'period_end']),
         };
         $diff = [];
@@ -705,6 +1043,7 @@ class ImportService
             throw new HttpException(409, 'The preview is out of date. Validate the file again before confirming.');
         }
 
+        self::allowLongRun();
         try {
             DB::transaction(function () use ($batch, $user) {
                 // Serialise confirmations of the same file for this client
@@ -724,6 +1063,7 @@ class ImportService
                         // Re-check under lock: another import may have stored the same facts since preview
                         $existing = $batch->import_type === 'products' ? [] : $this->existing($batch, $records, true);
                         $insert = [];
+                        $insertedRowIds = [];
                         foreach ($chunk as $row) {
                             if ($batch->import_type === 'products') {
                                 // Row by row: an earlier row of this file may have added the same ASIN
@@ -749,6 +1089,22 @@ class ImportService
 
                                 continue;
                             }
+                            if (isset($existing[$row->natural_key]) && $this->replaces($batch)) {
+                                $diff = $this->differences($batch, $row->values, $existing[$row->natural_key]);
+                                if (! $diff) {
+                                    $row->forceFill(['status' => 'identical'])->save();
+                                    $identical++;
+
+                                    continue;
+                                }
+                                DB::table($this->factTable($batch, $row->values))
+                                    ->where('id', $existing[$row->natural_key]['id'])
+                                    ->update($this->storedRow($batch, $row->values) + ['import_batch_id' => $batch->id, 'import_row_number' => $row->row_number, 'source' => $batch->source, 'updated_at' => now()]);
+                                $row->forceFill(['status' => 'imported'])->save();
+                                $imported++;
+
+                                continue;
+                            }
                             if (isset($existing[$row->natural_key])) {
                                 $diff = $this->differences($batch, $row->values, $existing[$row->natural_key]);
                                 $row->forceFill(['status' => $diff ? 'conflict' : 'identical', 'errors' => $diff ? ['Stored by another import after the preview ('.implode(', ', $diff).'); not overwritten'] : null])->save();
@@ -763,17 +1119,35 @@ class ImportService
                                     'effectiveFrom' => $v['effective_from'], 'supplierCost' => $v['supplier_cost'], 'notes' => $v['notes'], 'reference' => $v['reference'],
                                 ], $user, 'import', $batch);
                             } else {
-                                $record = $row->values;
-                                $insert[] = $record + [
+                                $record = $this->storedRow($batch, $row->values);
+                                if ($batch->import_type === 'product_daily_metrics' && ! $row->values['unattributed']) {
+                                    try {
+                                        $record['product_id'] = $this->catalogProduct($batch, $row->values, $user)->id;
+                                    } catch (ValidationException $e) {
+                                        $row->forceFill(['status' => 'conflict', 'errors' => array_merge(...array_values($e->errors()))])->save();
+                                        $conflicts++;
+
+                                        continue;
+                                    }
+                                }
+                                $insert[$this->factTable($batch, $row->values)][] = $record + [
                                     'client_id' => $batch->client_id, 'import_batch_id' => $batch->id, 'import_row_number' => $row->row_number,
                                     'source' => $batch->source, 'created_at' => now(), 'updated_at' => now(),
                                 ];
+                                // Marked imported together with the insert (one query per chunk, not per row)
+                                $insertedRowIds[] = $row->id;
+                                $imported++;
+
+                                continue;
                             }
                             $row->forceFill(['status' => 'imported'])->save();
                             $imported++;
                         }
-                        if ($insert) {
-                            DB::table(config("data_feeder.types.{$batch->import_type}.table"))->insert($insert);
+                        foreach ($insert as $table => $rows) {
+                            DB::table($table)->insert($rows);
+                        }
+                        if ($insertedRowIds) {
+                            ImportRow::query()->whereKey($insertedRowIds)->update(['status' => 'imported']);
                         }
                     });
 
@@ -864,7 +1238,7 @@ class ImportService
     public function detail(ImportBatch $b): array
     {
         $fields = config("data_feeder.types.{$b->import_type}.fields");
-        $ignored = array_map(fn ($h) => ValueParser::headerKey($h), config("data_feeder.types.{$b->import_type}.ignored"));
+        $ignored = array_map(fn ($h) => ValueParser::headerKey($h), config("data_feeder.types.{$b->import_type}.ignored", []));
         $mapping = $b->mapping ?? [];
         $byColumn = array_flip($mapping);
 

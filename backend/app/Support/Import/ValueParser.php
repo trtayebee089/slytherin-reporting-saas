@@ -87,6 +87,26 @@ final class ValueParser
         return ($neg ? '-' : '').$int.($frac !== '' ? '.'.$frac : '');
     }
 
+    /**
+     * A ratio as a tool exported it: "5.56 %" → "0.0556", "-12.5%" → "-0.125". A plain number is
+     * kept as a number (cost per click, average price): "16.0252380952" → "16.0252".
+     */
+    public static function ratio(mixed $v): string
+    {
+        $s = is_string($v) ? trim($v) : $v;
+        $percent = is_string($s) && str_ends_with($s, '%');
+        if ($percent) {
+            $s = rtrim(substr($s, 0, -1));
+        }
+        $n = self::money($s);
+        $value = $percent ? bcdiv($n, '100', 8) : $n;
+        // Round half away from zero to 6 decimals, then drop trailing zeros
+        $rounded = bcadd($value, (str_starts_with($value, '-') ? '-' : '').'0.0000005', 6);
+        $out = rtrim(rtrim($rounded, '0'), '.');
+
+        return $out === '-0' || $out === '' ? '0' : $out;
+    }
+
     public static function integer(mixed $v): int
     {
         if (is_int($v)) {
@@ -107,6 +127,11 @@ final class ValueParser
     {
         if ($v instanceof DateTimeInterface) {
             return $v->format('Y-m-d');
+        }
+        // A numeric XLSX cell in a date column is an Excel day number whose date formatting was lost
+        // (pasted as values); only whole numbers for 1982–2119, so amounts are never read as dates
+        if ((is_int($v) || (is_float($v) && floor($v) === $v)) && $v >= 30000 && $v <= 80000) {
+            return (new DateTimeImmutable('1899-12-30'))->modify('+'.(int) $v.' days')->format('Y-m-d');
         }
         $s = trim((string) $v);
         if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/', $s, $m)) {
@@ -206,6 +231,12 @@ final class ValueParser
         }
 
         return $s;
+    }
+
+    /** An ASIN, or null for the "no product" markers exports use ("NA", "N/A", "-", "None") */
+    public static function asinOrNone(mixed $v): ?string
+    {
+        return in_array(strtoupper(trim((string) $v)), ['NA', 'N/A', '-', 'NONE'], true) ? null : self::asin($v);
     }
 
     public static function text(mixed $v, int $max = 500): string

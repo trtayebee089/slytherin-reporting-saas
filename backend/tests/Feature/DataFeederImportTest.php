@@ -59,7 +59,9 @@ class DataFeederImportTest extends ApiTestCase
         $this->assertSame(11, $fields['sales']['column']);
         $this->assertSame(24, $fields['ppc_clicks']['column']);
         $columns = collect($res->json('columns'))->keyBy('header');
-        $this->assertSame('ignored', $columns['ROI']['status']);
+        // Ratios are imported as exported (kept for reference); only the section label holds no data
+        $this->assertSame('mapped', $columns['ROI']['status']);
+        $this->assertSame('ignored', $columns['PPC Data']['status']);
         $this->assertSame('mapped', $columns['Sales']['status']);
         // The repeated header row (row 4) is not a sample
         $this->assertSame(5, $res->json('sampleRows.0.row'));
@@ -69,7 +71,7 @@ class DataFeederImportTest extends ApiTestCase
         $preview->assertJsonPath('status', 'preview_ready')
             ->assertJsonPath('counts.total', 6)
             ->assertJsonPath('counts.valid', 2)
-            ->assertJsonPath('counts.rejected', 4);
+            ->assertJsonPath('counts.rejected', 3);
         $this->assertNotNull($preview->json('previewHash'));
         $this->assertDatabaseCount('marketplace_daily_metrics', 0); // nothing reportable yet
 
@@ -77,19 +79,24 @@ class DataFeederImportTest extends ApiTestCase
         $this->assertStringContainsString('Sales: is not a number', $errors[7]['errors'][0]);
         $this->assertStringContainsString('one row per day', $errors[8]['errors'][0]);
         $this->assertStringContainsString('formula', $errors[9]['errors'][0]);
-        $this->assertSame('duplicate', $errors[10]['status']);
+        // The later row of a repeated date wins; the earlier one is overridden, not rejected
+        $this->assertArrayNotHasKey(5, $errors->all());
+        $overridden = $this->as($this->analyst)->getJson("/api/data-feeder/imports/$id/rows?client=acme&status=replaced")->json('items.0');
+        $this->assertSame(5, $overridden['rowNumber']);
+        $this->assertSame([], $overridden['errors']);
+        $this->assertStringContainsString('Overridden by row 10', $overridden['warnings'][0]);
 
         // Analysts prepare, team leads confirm
         $this->as($this->analyst)->postJson("/api/data-feeder/imports/$id/confirm?client=acme", ['previewHash' => $preview->json('previewHash')])->assertForbidden();
         $this->as($this->lead)->postJson("/api/data-feeder/imports/$id/confirm?client=acme", ['previewHash' => $preview->json('previewHash')])
             ->assertOk()->assertJsonPath('status', 'committed')->assertJsonPath('counts.imported', 2);
 
-        $this->assertDatabaseHas('marketplace_daily_metrics', ['client_id' => $this->client->id, 'market' => 'US', 'currency' => 'USD', 'date' => '2026-10-01', 'sales' => '1000.1000', 'ppc_clicks' => 30, 'import_batch_id' => $id]);
+        $this->assertDatabaseHas('marketplace_daily_metrics', ['client_id' => $this->client->id, 'market' => 'US', 'currency' => 'USD', 'date' => '2026-10-01', 'sales' => '1.0000', 'ppc_clicks' => 30, 'import_batch_id' => $id]);
         $this->assertSame('2000.2000', DB::table('marketplace_daily_metrics')->where('date', '2026-10-02')->value('sales'));
         $this->assertDatabaseHas('audit_events', ['event' => 'import.confirmed', 'subject_id' => $id]);
     }
 
-    public function test_full_scale_insights_csv_maps_every_raw_column_and_ignores_calculated_ones(): void
+    public function test_full_scale_insights_csv_maps_every_column_including_the_calculated_ratios(): void
     {
         // Same 38 columns and value formats as a real Scale Insights daily CSV export (synthetic numbers)
         $header = 'Referral Fees,Fulfillment Fees,Cost of Goods,Payout,Profits,ROI,Margin,Recoverable VAT on Fees,Start Date,End Date,Sales,Refund Units,Refund/Unit,Refund Cost,PPC Cost,Promotion Value,VAT,Orders,Units,Organic Orders,Organic Units,Sessions,Conversions,Unit Session %,PPC Sales %,PPC Orders,PPC Units,PPC Sales,PPC Impressions,PPC Clicks,Cost Per Click,PPC Conversions,ACOS,TACOS,CTR,PPC Cost Per Order,Promotions,Avg Sales Price';
@@ -103,11 +110,9 @@ class DataFeederImportTest extends ApiTestCase
         $unmappedFields = $fields->filter(fn ($f) => $f['column'] === null)->keys()->all();
         $this->assertSame([], $unmappedFields, 'every daily field has a column in the export');
         $statuses = collect($res->json('columns'))->groupBy('status')->map->pluck('header');
-        $this->assertCount(23, $statuses['mapped']);
-        $this->assertCount(15, $statuses['ignored']);
+        $this->assertCount(38, $statuses['mapped'], 'every column of the export is imported');
+        $this->assertFalse($statuses->has('ignored'), 'ignored: '.json_encode($statuses['ignored'] ?? []));
         $this->assertFalse($statuses->has('unmapped'), 'unmapped: '.json_encode($statuses['unmapped'] ?? []));
-        $this->assertContains('ACOS', $statuses['ignored']->all());
-        $this->assertContains('Organic Orders', $statuses['ignored']->all());
 
         $id = $res->json('id');
         $preview = $this->as($this->analyst)->postJson("/api/data-feeder/imports/$id/preview?client=acme", [])->assertOk()
@@ -119,11 +124,16 @@ class DataFeederImportTest extends ApiTestCase
             'client_id' => $this->client->id, 'date' => '2025-06-01', 'sales' => '1800.0000', 'refund_units' => 2,
             'referral_fees' => '250.5000', 'fulfillment_fees' => '190.2500', 'cost_of_goods' => '450.0000',
             'payout' => '900.7500', 'profits' => '450.7500', 'promotions' => 3, 'vat' => null, 'recoverable_vat_on_fees' => null,
-            'ppc_impressions' => 30000, 'sessions' => 450,
+            'ppc_impressions' => 30000, 'sessions' => 450, 'organic_orders' => 10, 'organic_units' => 10,
         ]);
+        // The ratios Scale Insights calculated, exactly as exported (percentages as fractions)
+        $ratios = json_decode(DB::table('marketplace_daily_metrics')->where('date', '2025-06-01')->value('exported_ratios'), true);
+        $this->assertSame(['acos' => '0.2222', 'avg_sales_price' => '56.25', 'conversions' => '0.0667', 'cost_per_click' => '1.07', 'margin' => '0.25',
+            'ppc_conversion' => '0.0667', 'ppc_cost_per_order' => '16', 'ppc_ctr' => '0.01', 'ppc_sales_pct' => '0.8', 'refund_per_unit' => '0.01',
+            'roi' => '1.0017', 'tacos' => '0.1778', 'unit_session_pct' => '0.0711'], $ratios);
     }
 
-    public function test_overlapping_reimport_skips_identical_rows_and_never_overwrites_conflicts(): void
+    public function test_overlapping_reimport_skips_identical_rows_and_replaces_changed_ones(): void
     {
         $first = $this->upload($this->lead, $this->scale([['date' => '2026-10-01', 'sales' => 100], ['date' => '2026-10-02', 'sales' => 200]]), ['market' => 'US'])->json('id');
         $hash = $this->as($this->lead)->postJson("/api/data-feeder/imports/$first/preview?client=acme", [])->json('previewHash');
@@ -131,14 +141,15 @@ class DataFeederImportTest extends ApiTestCase
 
         $second = $this->upload($this->lead, $this->scale([['date' => '2026-10-01', 'sales' => 100], ['date' => '2026-10-02', 'sales' => 250], ['date' => '2026-10-03', 'sales' => 300]], 'scale-us-2.xlsx'), ['market' => 'US'])->json('id');
         $p = $this->as($this->lead)->postJson("/api/data-feeder/imports/$second/preview?client=acme", [])->assertOk();
-        $p->assertJsonPath('counts.identical', 1)->assertJsonPath('counts.conflict', 1)->assertJsonPath('counts.valid', 1);
+        $p->assertJsonPath('counts.identical', 1)->assertJsonPath('counts.conflict', 0)->assertJsonPath('counts.valid', 2);
+        $replacing = collect($this->as($this->lead)->getJson("/api/data-feeder/imports/$second/rows?client=acme&status=valid")->json('items'))->keyBy('rowNumber');
+        $this->assertStringContainsString('Replaces the stored values (sales)', $replacing[6]['warnings'][0]);
         $this->as($this->lead)->postJson("/api/data-feeder/imports/$second/confirm?client=acme", ['previewHash' => $p->json('previewHash')])
-            ->assertOk()->assertJsonPath('counts.imported', 1);
+            ->assertOk()->assertJsonPath('counts.imported', 2);
 
-        $this->assertSame('200.0000', DB::table('marketplace_daily_metrics')->where('date', '2026-10-02')->value('sales'));
+        $this->assertDatabaseHas('marketplace_daily_metrics', ['date' => '2026-10-02', 'sales' => '250.0000', 'import_batch_id' => $second]);
+        $this->assertDatabaseHas('marketplace_daily_metrics', ['date' => '2026-10-01', 'import_batch_id' => $first]);
         $this->assertDatabaseCount('marketplace_daily_metrics', 3);
-        $conflict = $this->as($this->lead)->getJson("/api/data-feeder/imports/$second/rows?client=acme&status=conflict")->json('items.0');
-        $this->assertStringContainsString('not overwritten', $conflict['errors'][0]);
     }
 
     public function test_replaying_a_committed_file_is_refused(): void

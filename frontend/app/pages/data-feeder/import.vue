@@ -25,12 +25,20 @@ const PRODUCT_TEMPLATE = '/templates/product-catalog-template.csv'
 /** Select sentinels (select options cannot have empty values) */
 const NONE = 'none'
 const UNMAPPED = -1
+/** Import types that can take a period for the whole file */
+const PERIOD_TYPES: ImportType[] = ['marketplace_period_metrics', 'shopify_period_costs']
 const opt = (v: string) => (v === NONE ? undefined : v)
-// "Import products" on the Products page links here with ?type=products
+// "Import products" on the Products page links here with ?type=products; the Shopify
+// Financials page with ?type=shopify_period_costs&source=template
 const productsLink = route.query.type === 'products' && !route.query.id
+const templateLink = route.query.source === 'template' && !route.query.id
 const form = reactive({
-  importType: (productsLink ? 'products' : 'marketplace_daily_metrics') as ImportType,
-  source: (productsLink ? 'generic' : 'scale_insights') as ImportSource,
+  importType: (productsLink
+    ? 'products'
+    : templateLink
+      ? 'shopify_period_costs'
+      : 'marketplace_daily_metrics') as ImportType,
+  source: (productsLink ? 'generic' : templateLink ? 'template' : 'scale_insights') as ImportSource,
   market: NONE,
   currency: NONE,
   periodStart: '',
@@ -58,6 +66,14 @@ watch(
   },
 )
 const sourceNote = computed(() => meta.value?.sources.find((s) => s.key === form.source)?.note)
+
+async function downloadTemplate() {
+  try {
+    await actions.downloadShopifyTemplate()
+  } catch (e) {
+    toast.add({ title: apiError(e).message, color: 'error', icon: 'i-lucide-circle-alert' })
+  }
+}
 const marketItems = computed(() => [
   { value: NONE, label: 'Not set' },
   ...(meta.value?.markets ?? []).map((m) => ({
@@ -216,6 +232,7 @@ const ROW_TABS = computed(() => {
     { value: 'invalid,duplicate', label: `Rejected (${c?.rejected ?? 0})` },
     { value: 'conflict', label: `Conflicts (${c?.conflict ?? 0})` },
     { value: 'identical', label: `Already stored (${c?.identical ?? 0})` },
+    { value: 'replaced', label: 'Overridden in file' },
     {
       value: batch.value?.status === 'committed' ? 'imported' : 'valid',
       label:
@@ -289,6 +306,7 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
   duplicate: 'error',
   conflict: 'warning',
   identical: 'neutral',
+  replaced: 'neutral',
 }
 </script>
 
@@ -355,7 +373,7 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
         </UFormField>
         <UFormField
           label="Marketplace"
-          :required="form.importType === 'marketplace_daily_metrics'"
+          :required="form.importType === 'marketplace_daily_metrics' || form.importType === 'product_daily_metrics'"
           :error="fieldErrors.market"
           description="The marketplace the whole file covers (or map a column later)."
         >
@@ -369,7 +387,7 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
             class="w-full"
           />
         </UFormField>
-        <template v-if="form.importType === 'marketplace_period_metrics'">
+        <template v-if="PERIOD_TYPES.includes(form.importType)">
           <UFormField label="Period start" description="Unless the file has period columns">
             <UInput v-model="form.periodStart" type="date" class="w-full" />
           </UFormField>
@@ -399,6 +417,24 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
             @change="onFile"
           />
         </UFormField>
+        <UAlert
+          v-if="form.importType === 'shopify_period_costs'"
+          class="md:col-span-2"
+          color="neutral"
+          variant="subtle"
+          icon="i-lucide-file-spreadsheet"
+          title="Shopify costs template"
+          description="Meta, Google and Sellerboard figures with no export: download the template, fill it in Excel or Google Sheets, download it as XLSX or CSV and import it here with source &quot;Shopify costs template&quot;. Rows left without amounts are skipped."
+          :actions="[
+            {
+              label: 'Download template (XLSX)',
+              icon: 'i-lucide-download',
+              color: 'neutral',
+              variant: 'outline',
+              onClick: downloadTemplate,
+            },
+          ]"
+        />
         <UAlert
           v-if="form.importType === 'products'"
           class="md:col-span-2"
@@ -513,7 +549,7 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
               class="w-full"
             />
           </UFormField>
-          <template v-if="batch.importType === 'marketplace_period_metrics'">
+          <template v-if="PERIOD_TYPES.includes(batch.importType)">
             <UFormField label="Period start" :error="fieldErrors.periodStart">
               <UInput v-model="form.periodStart" type="date" class="w-full" />
             </UFormField>
@@ -748,7 +784,11 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
           <div class="flex w-full flex-wrap items-center justify-end gap-3">
             <p class="me-auto text-sm text-muted">
               Confirming stores {{ batch.counts.valid }} rows for {{ ui.activeClient.name }}.
-              Rejected, conflicting and already stored rows are skipped.
+              <template v-if="batch.importType.startsWith('marketplace_')">
+                Values already stored for the same marketplace and date are replaced; rejected and
+                unchanged rows are skipped.
+              </template>
+              <template v-else>Rejected, conflicting and already stored rows are skipped.</template>
             </p>
             <UButton
               v-if="canConfirm"

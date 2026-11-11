@@ -14,6 +14,8 @@ use App\Support\Reporting\MetricsRepository;
 use App\Support\Reporting\Period;
 use App\Support\Reporting\Rates;
 use App\Support\Reporting\ReportQuery;
+use App\Support\Reporting\Scorecard;
+use App\Support\Reporting\ShopifyReport;
 
 class OverviewService
 {
@@ -27,10 +29,11 @@ class OverviewService
     public function __construct(
         private readonly MetricsRepository $metrics,
         private readonly AlertService $alerts,
+        private readonly Scorecard $scorecard,
     ) {}
 
     /** GET /overview → OverviewResponse */
-    public function overview(ReportQuery $q): array
+    public function overview(ReportQuery $q, bool $withProfit = true): array
     {
         $daily = $this->metrics->byDay($q->scope, $q->current);
         $prevDaily = $q->comparison ? $this->metrics->byDay($q->scope, $q->comparison) : [];
@@ -69,7 +72,100 @@ class OverviewService
             'attention' => $this->alerts->open($q->client, $q->mps, 6),
             'checklist' => $this->checklist($q),
             'marketplaces' => $this->marketplaceBreakdown($q),
+            'scorecard' => $this->scorecard->build($q, $withProfit),
+            'channels' => $this->channels($q, $daily, $lyDaily),
+            'periodTrends' => $this->periodTrends($q),
         ];
+    }
+
+    /**
+     * Daily sales per sales channel, as the bi-weekly sheet charts them: Amazon (the selected
+     * marketplaces) and the Shopify store, each with the current period, the previous period and
+     * the same dates last year, day by day.
+     */
+    private function channels(ReportQuery $q, array $daily, array $lyDaily): array
+    {
+        $prevWindow = Period::comparison($q->current, 'previous', $q->preset) ?? $q->previousOrDefault();
+        $prevDaily = $this->metrics->byDay($q->scope, $prevWindow);
+        $sales = fn (array $byDay) => array_map(fn ($f) => (float) $f['sales'], $byDay);
+        $mpLabel = $q->marketplace === 'ALL' ? 'All marketplaces' : $q->marketplace;
+        $out = [[
+            'key' => 'amazon',
+            'label' => "Amazon ($mpLabel · {$q->currency})",
+            'currency' => $q->currency,
+            'daily' => $this->dailyPoints($q, $prevWindow, $sales($daily), $sales($prevDaily), $sales($lyDaily)),
+        ]];
+
+        if (in_array($q->marketplace, ['ALL', 'US'], true) && $q->productIds === null && ShopifyReport::has($q->client->id)) {
+            $id = $q->client->id;
+            $out[] = [
+                'key' => 'shopify',
+                'label' => 'Shopify (US · USD)',
+                'currency' => 'USD',
+                'daily' => $this->dailyPoints($q, $prevWindow, ShopifyReport::dailySales($id, $q->current),
+                    ShopifyReport::dailySales($id, $prevWindow), ShopifyReport::dailySales($id, $q->lastYear)),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** @param  array<string, float>  $cur  sales by date, likewise $prev and $ly */
+    private function dailyPoints(ReportQuery $q, DateRange $prevWindow, array $cur, array $prev, array $ly): array
+    {
+        $prevDays = Period::eachDay($prevWindow);
+        $lyDays = Period::eachDay($q->lastYear);
+        $points = [];
+        foreach (Period::eachDay($q->current) as $i => $date) {
+            $pd = $prevDays[$i] ?? null;
+            $ld = $lyDays[$i] ?? null;
+            $points[] = [
+                'date' => $date,
+                'previousDate' => $pd,
+                'lastYearDate' => $ld,
+                'current' => array_key_exists($date, $cur) ? round($cur[$date], 2) : null,
+                'previous' => $pd !== null && array_key_exists($pd, $prev) ? round($prev[$pd], 2) : null,
+                'lastYear' => $ld !== null && array_key_exists($ld, $ly) ? round($ly[$ld], 2) : null,
+            ];
+        }
+
+        return $points;
+    }
+
+    /**
+     * Ads sales % of total sales, PPC CVR (ad orders ÷ clicks) and TACoS for the last five
+     * periods of the selected length, each against the same dates a year earlier. A window with
+     * no loaded data is null, not 0.
+     */
+    private function periodTrends(ReportQuery $q, int $count = 5): array
+    {
+        $windows = [$q->current];
+        while (count($windows) < $count) {
+            $windows[] = Period::comparison(end($windows), 'previous', $q->preset);
+        }
+        $first = $this->metrics->firstDate($q->client->id);
+        $metrics = function (DateRange $range) use ($q, $first): ?array {
+            if ($first === null || $range->to < $first) {
+                return null;
+            }
+            $f = $this->metrics->totals($q->scope, $range);
+            if (! $f['sales'] && ! $f['adSpend']) {
+                return null;
+            }
+
+            return [
+                'adShare' => round(Facts::adShare($f), 4),
+                'cvr' => round(Scorecard::value('cvr', $f), 4),
+                'tacos' => round(Facts::tacos($f), 4),
+            ];
+        };
+
+        return array_map(fn (DateRange $w) => [
+            'current' => $w->toArray(),
+            'lastYear' => Period::lastYear($w, $q->preset)->toArray(),
+            'values' => $metrics($w),
+            'lastYearValues' => $metrics(Period::lastYear($w, $q->preset)),
+        ], array_reverse($windows));
     }
 
     /** TACoS ceiling for the anchor month: the strictest goal in scope, else the configured default */

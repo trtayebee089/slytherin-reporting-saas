@@ -9,6 +9,7 @@ const currency = computed(() => data.value?.period.currency ?? 'USD')
 const kpis = computed(() => data.value?.kpis)
 
 const compareLabel = useCompareLabel()
+const canAsk = useCan('ask.view')
 
 /** No sales and no units: e.g. a product filter before its launch date */
 const isEmpty = computed(
@@ -42,6 +43,9 @@ const totalsLine = computed(() => {
         />
       </template>
     </PageHeader>
+
+    <!-- Ask the Data: answers come from the same stored data, scoped to this client -->
+    <AskPanel v-if="canAsk" />
 
     <!-- Whole-page error: nothing else can render without the overview payload -->
     <div v-if="error && !data" class="card">
@@ -110,6 +114,47 @@ const totalsLine = computed(() => {
           <SkeletonCard v-for="i in 6" :key="i" variant="kpi" />
         </template>
       </section>
+
+      <!-- Report grid: the bi-weekly report sheet, per marketplace -->
+      <SectionCard
+        title="Period report"
+        description="Previous period · current period · same period last year, per marketplace. Green = better for that metric."
+        :loading="pending"
+        :empty="!data?.scorecard?.blocks.length"
+        :error="error"
+        skeleton="table"
+        :skeleton-height="420"
+        @retry="refresh()"
+      >
+        <ReportScorecard v-if="data?.scorecard" :scorecard="data.scorecard" />
+      </SectionCard>
+
+      <!-- The bi-weekly sheet's charts: daily sales per channel, then period trends -->
+      <SectionCard
+        title="Sales comparison"
+        description="Current period, previous period and same dates last year, day by day, per channel"
+        :loading="pending"
+        :empty="!data?.channels?.length"
+        :error="error"
+        skeleton="chart"
+        :skeleton-height="360"
+        @retry="refresh()"
+      >
+        <ChannelSalesCharts v-if="data?.channels" :channels="data.channels" />
+      </SectionCard>
+
+      <SectionCard
+        title="Period trends (Amazon)"
+        description="Last five periods of this length, current year vs same dates last year"
+        :loading="pending"
+        :empty="!data?.periodTrends?.length"
+        :error="error"
+        skeleton="chart"
+        :skeleton-height="280"
+        @retry="refresh()"
+      >
+        <PeriodTrendCharts v-if="data?.periodTrends" :points="data.periodTrends" />
+      </SectionCard>
 
       <!-- Trend + goals -->
       <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">

@@ -131,11 +131,13 @@ final class Period
         return self::lastYear($range, $preset);
     }
 
+    /**
+     * The same calendar dates a year earlier (29 Feb → 28 Feb) for every period, as the bi-weekly
+     * sheet does. Decided 4 Nov 2026 (was 364 days back for week-based periods). $preset is kept
+     * for callers.
+     */
     public static function lastYear(DateRange $range, string $preset = 'custom'): DateRange
     {
-        if (in_array($preset, ['biweek', 'week', 'custom'], true)) {
-            return new DateRange(self::addDays($range->from, -364), self::addDays($range->to, -364));
-        }
         $shift = fn (string $d) => preg_replace('/-02-29$/', '-02-28', ((int) substr($d, 0, 4) - 1).substr($d, 4));
 
         return new DateRange($shift($range->from), $shift($range->to));

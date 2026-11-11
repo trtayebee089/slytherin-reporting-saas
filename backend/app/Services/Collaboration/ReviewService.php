@@ -17,6 +17,9 @@ use App\Support\Reporting\MetricsRepository;
 use App\Support\Reporting\ReportQuery;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * Weekly / monthly business reviews. A document is created per client, type and period on
@@ -155,6 +158,146 @@ class ReviewService
         return $this->sectionPayload($q, $section->fresh());
     }
 
+    /* ── Comments ── */
+
+    private function comment(ReviewComment $c): array
+    {
+        return [
+            'id' => (string) $c->id,
+            'author' => $c->author_name,
+            'body' => $c->body,
+            'createdAt' => $c->created_at->toIso8601ZuluString(),
+            'resolved' => $c->resolved_at !== null,
+            'replies' => $c->replies->map(fn (ReviewComment $r) => [
+                'id' => (string) $r->id,
+                'author' => $r->author_name,
+                'body' => $r->body,
+                'createdAt' => $r->created_at->toIso8601ZuluString(),
+            ])->all(),
+        ];
+    }
+
+    /** The section of this period's document, or null when the client does not sell there */
+    private function sectionFor(ReportQuery $q, string $type, string $mp): ?ReviewSection
+    {
+        if (! in_array($mp, $q->client->marketplaceCodes(), true)) {
+            return null;
+        }
+
+        return $this->section($q, $this->document($q, $type), $mp);
+    }
+
+    /** POST /reviews/:type/:mp/comments → Comment (the whole thread the new comment belongs to) */
+    public function addComment(ReportQuery $q, string $type, string $mp, string $body, ?string $parentId, User $user): ?array
+    {
+        $section = $this->sectionFor($q, $type, $mp);
+        if (! $section) {
+            return null;
+        }
+        $parent = null;
+        if ($parentId !== null) {
+            // Replies attach to a top-level comment of the same section only
+            $parent = ReviewComment::query()->where('review_section_id', $section->id)->whereNull('parent_id')->find($parentId);
+            abort_if(! $parent, 404, 'Comment not found');
+        }
+        $c = ReviewComment::create([
+            'review_section_id' => $section->id,
+            'parent_id' => $parent?->id,
+            'user_id' => $user->id,
+            'author_name' => $user->name ?: $user->email,
+            'body' => $body,
+        ]);
+        $this->activity->log($q->client, $user, 'commented on', "$mp section of the $type review", 'i-lucide-message-square');
+
+        return $this->comment(($parent ?? $c)->fresh('replies'));
+    }
+
+    /** PATCH /reviews/:type/:mp/comments/:id → Comment */
+    public function resolveComment(ReportQuery $q, string $type, string $mp, string $id, bool $resolved): ?array
+    {
+        $section = $this->sectionFor($q, $type, $mp);
+        $c = $section ? ReviewComment::query()->where('review_section_id', $section->id)->whereNull('parent_id')->find($id) : null;
+        if (! $c) {
+            return null;
+        }
+        $c->forceFill(['resolved_at' => $resolved ? ($c->resolved_at ?? now()) : null])->save();
+
+        return $this->comment($c->fresh('replies'));
+    }
+
+    /* ── Versions ── */
+
+    /** POST /reviews/:type/versions/:id/restore → ReviewSection: the version's narrative becomes current */
+    public function restore(ReportQuery $q, string $type, string $versionId, User $user): ?array
+    {
+        $doc = $this->document($q, $type);
+        $version = ReviewSectionVersion::query()
+            ->join('review_sections as s', 's.id', '=', 'review_section_versions.review_section_id')
+            ->where('s.review_document_id', $doc->id)
+            ->where('review_section_versions.id', $versionId)
+            ->first(['review_section_versions.*']);
+        if (! $version) {
+            return null;
+        }
+        $section = ReviewSection::query()->findOrFail($version->review_section_id);
+        if ($section->status === 'approved') {
+            throw new HttpException(409, 'Approved sections are locked. Move the section back to draft first.');
+        }
+        $name = $user->name ?: $user->email;
+        DB::transaction(function () use ($section, $version, $user, $name, $q, $type) {
+            $section->fill(['narrative_html' => $version->narrative_html, 'updated_by_id' => $user->id, 'updated_by_name' => $name])->save();
+            ReviewSectionVersion::create([
+                'review_section_id' => $section->id,
+                'user_id' => $user->id,
+                'author_name' => $name,
+                'number' => (int) ReviewSectionVersion::query()->where('review_section_id', $section->id)->max('number') + 1,
+                'summary' => 'Restored v'.$version->number,
+                'status' => $section->status,
+                'narrative_html' => $section->narrative_html,
+                'created_at' => now(),
+            ]);
+            $this->activity->log($q->client, $user, 'restored', "{$section->marketplace} section of the $type review (v{$version->number})", 'i-lucide-history');
+        });
+
+        return $this->sectionPayload($q, $section->fresh());
+    }
+
+    /* ── Send to client ── */
+
+    /**
+     * POST /reviews/:type/send. Recipients must be people with access to this client (the app's
+     * own users), so a review cannot be mailed outside the client's team by mistake. Goes through
+     * the configured mailer (MAIL_MAILER; "log" locally, so nothing leaves the machine).
+     *
+     * @param  list<string>  $recipients
+     */
+    public function send(ReportQuery $q, string $type, array $recipients, string $subject, string $message, User $user): array
+    {
+        $recipients = array_values(array_unique(array_map(fn ($e) => mb_strtolower(trim($e)), $recipients)));
+        $allowed = $q->client->users()->pluck('email')->map(fn ($e) => mb_strtolower($e))->all();
+        $unknown = array_values(array_diff($recipients, $allowed));
+        if ($unknown) {
+            throw ValidationException::withMessages(['recipients' => implode(', ', $unknown).' '.(count($unknown) === 1 ? 'is not a user' : 'are not users')." of {$q->client->name}. Invite them first."]);
+        }
+        $doc = $this->document($q, $type);
+        $data = $this->get($q, $type);
+        $html = '<p>'.nl2br(e($message)).'</p>';
+        foreach ($data['sections'] as $s) {
+            $html .= '<h3>'.e($s['marketplace']).'</h3>'.HtmlSanitizer::clean($s['narrativeHtml']);
+        }
+        foreach ($recipients as $to) {
+            Mail::html($html, fn ($m) => $m->to($to)->subject($subject));
+        }
+        $doc->forceFill(['recipients' => $recipients])->save();
+        $this->activity->log($q->client, $user, 'sent', "the $type review to ".count($recipients).' recipient'.(count($recipients) === 1 ? '' : 's'), 'i-lucide-send');
+
+        return [
+            'ok' => true,
+            'sentTo' => $recipients,
+            'notApproved' => array_values(array_map(fn ($s) => $s['marketplace'], array_filter($data['sections'], fn ($s) => $s['status'] !== 'approved'))),
+        ];
+    }
+
     /** ReviewSection with live numbers */
     private function sectionPayload(ReportQuery $q, ReviewSection $s): array
     {
@@ -170,19 +313,7 @@ class ReviewService
             ->with('replies')
             ->orderBy('created_at')
             ->get()
-            ->map(fn (ReviewComment $c) => [
-                'id' => (string) $c->id,
-                'author' => $c->author_name,
-                'body' => $c->body,
-                'createdAt' => $c->created_at->toIso8601ZuluString(),
-                'resolved' => $c->resolved_at !== null,
-                'replies' => $c->replies->map(fn (ReviewComment $r) => [
-                    'id' => (string) $r->id,
-                    'author' => $r->author_name,
-                    'body' => $r->body,
-                    'createdAt' => $r->created_at->toIso8601ZuluString(),
-                ])->all(),
-            ])->all();
+            ->map(fn (ReviewComment $c) => $this->comment($c))->all();
 
         return [
             'marketplace' => $mp,

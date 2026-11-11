@@ -47,9 +47,18 @@ Row outcomes:
 | ------------------------------- | ------------------------------------------------ | ------------------------------- |
 | Ready (`valid`)                 | Passes validation, new                           | Stored                          |
 | Rejected (`invalid`)            | Fails validation; reasons listed                 | Skipped                         |
-| Duplicate in file (`duplicate`) | Same natural key as an earlier row in the file   | Skipped                         |
+| Duplicate in file (`duplicate`) | Same natural key as another row in the file      | Skipped                         |
 | Already stored (`identical`)    | Same key and same values already in the database | Skipped (idempotent replay)     |
 | Conflict (`conflict`)           | Same key, different values already stored        | **Never overwritten**; reported |
+
+**Tool exports replace older data.** For marketplace daily metrics (Scale Insights) and period
+totals (Sellerboard), a newer import of the same source wins: inside one file the **later** row
+of a repeated marketplace + date/period is kept (the earlier one gets the non-error outcome
+Overridden (`replaced`), "Overridden by row N", and is not counted as rejected),
+and a stored row of the same source, marketplace and date/period with different values is
+**updated** (shown as Ready with a "Replaces the stored values (…)" warning; the fact then points
+to the new batch and row). Product costs and catalog rows keep the rules above (conflicts are
+never overwritten; use their audited correction flows).
 
 A file whose SHA-256 matches an already confirmed import of the same type is refused with 409,
 whatever its name. Failed imports (for example a database error during confirm, where nothing is
@@ -71,7 +80,7 @@ stored) can be retried; committed imports cannot.
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | Money       | `1234.56`, `1,234.56`, `$1,234.50`, `(12.50)`, `-12`, `CA$7`, `12 EUR`                                                                   | `12,5` (decimal comma is ambiguous), two signs, text                                               |
 | Integer     | whole numbers, thousands separators                                                                                                      | fractions                                                                                          |
-| Date        | Excel dates, `YYYY-MM-DD` (time ignored), `DD.MM.YYYY`, month names (`01-Jun-25`, `1 Jun 2025`, `Jun 1, 2025`; two-digit years are 20YY) | `03/04/2026` unless the batch date format says US or European; impossible dates; years before 2000 |
+| Date        | Excel dates (also a whole Excel day number 30000–80000 when the date formatting was lost), `YYYY-MM-DD` (time ignored), `DD.MM.YYYY`, month names (`01-Jun-25`, `1 Jun 2025`, `Jun 1, 2025`; two-digit years are 20YY) | `03/04/2026` unless the batch date format says US or European; impossible dates; years before 2000 |
 | Currency    | USD, CAD, MXN, BRL, GBP, EUR, SEK, PLN, TRY, AED, SAR, EGP, INR, JPY, SGD, AUD                                                           | anything else                                                                                      |
 | Marketplace | codes (`US`, `DE`, …) or names (`Germany (EUR)`, `GB`)                                                                                   | unknown names                                                                                      |
 
@@ -85,8 +94,8 @@ decimals, exactly.
 Based on the audited workbook tabs `Scale Insights (US|CA|AU|UK|FR)`: a title block, the
 header on row 3, a repeated header on row 4, then one row per day for one marketplace. The
 plain CSV export (`BI-WEEKLY REPORT - … - Scale Insights (US).csv`: header on row 1, 38 columns,
-dates like `01-Jun-25`) maps the same way: 23 columns map and the other 15 are ignored. The
-header row is detected automatically.
+dates like `01-Jun-25`) maps the same way: all 38 columns map. The header row is detected
+automatically.
 
 | Canonical field                                                                                              | Required | Recognised headers                                                      |
 | ------------------------------------------------------------------------------------------------------------ | :------: | ----------------------------------------------------------------------- |
@@ -96,11 +105,45 @@ header row is detected automatically.
 | orders, sessions, refund_units, refund_cost, promotion_value, referral_fees, fulfillment_fees, cost_of_goods |    –     | same names                                                              |
 | vat, recoverable_vat_on_fees, promotions (count)                                                             |    –     | VAT, Recoverable VAT on Fees, Promotions                                |
 | payout, profits (reference only, as exported; never used as inputs)                                          |    –     | Payout, Profits                                                         |
+| organic_orders, organic_units                                                                                |    –     | Organic Orders, Organic Units                                           |
+| ratios as exported (see below)                                                                               |    –     | ROI, Margin, Refund/Unit, Conversions, Unit Session %, PPC Sales %, Cost Per Click, PPC Conversions, ACOS, TACOS, CTR, PPC Cost Per Order, Avg Sales Price |
 
-Ignored (ratios and splits the source calculates; the dashboard recomputes them from the totals):
-ROI, Margin, Refund/Unit, Organic Orders, Organic Units, Conversions, Unit Session %, PPC Sales %,
-Cost Per Click, PPC Conversions, ACOS, TACOS, CTR, PPC Cost Per Order, Avg Sales Price, PPC Data.
-Natural key: client + source + marketplace + date.
+**Ratios as exported.** The ratios Scale Insights calculates are imported and stored exactly as
+exported in the row's `exported_ratios` JSON (percentages as fractions: `5.56 %` → `0.0556`), for
+reference and reconciliation. Reports never read them: the dashboard recomputes every ratio from
+the raw totals. Only `PPC Data` (a section label with no data) is ignored. A file with an `ASIN`
+column is refused here: it is a per-product export (below), and as marketplace totals only one
+product per day would be kept. Natural key: client + source + marketplace + date.
+
+### Scale Insights → product daily metrics (`product_daily_metrics`)
+
+The **Product Sales Trend** export: one row per ASIN and day for one marketplace (header on row 1,
+41 columns: `Start Date, End Date, Parent, ASIN, SKU, Short Name`, the raw figures, and the same
+ratios). All 41 columns map. Rows are stored in `daily_product_metrics`, the per-ASIN fact table the
+Products, Sales by ASIN, Launches and per-product Ask the Data answers read.
+
+- **Catalog.** An ASIN not in the catalog yet is added (title = Short Name, SKU, parent; a parent
+  ASIN missing from the catalog is created as a parent row) and listed in the file's marketplace.
+  Existing products are never changed. A row whose ASIN is a parent ASIN in the catalog is rejected
+  (parents have no sales of their own). A product without variations that lists itself as "Parent"
+  gets no parent.
+- **Columns.** Sales, Units, Orders, Sessions, Referral Fees, Fulfillment Fees (`fba_fees`), Cost of
+  Goods (`cogs`), Refund Cost (`refunds`), PPC Cost/Sales/Orders/Impressions/Clicks
+  (`ad_spend`, `ad_sales`, `ad_orders`, `impressions`, `clicks`) feed the reports; Organic
+  Orders/Units, Refund Units, Promotion Value, Promotions, VAT, Recoverable VAT on Fees, PPC Units,
+  Payout and Profits are stored as exported; the ratios go to `exported_ratios`. Amounts are stored
+  to the cent.
+- **Lines with no product.** Scale Insights adds a daily `NA` line ("Sponsored Brands Product
+  Collection/Brand Video"): ad spend and ad sales no ASIN owns. It is stored in
+  `daily_unattributed_ad_metrics` (keyed by name and day), never as a product, and counted in
+  marketplace-level ad totals whenever those are built from product rows.
+- Natural key: client + marketplace + ASIN + date (unattributed lines: name instead of ASIN).
+  Re-importing replaces changed days and skips identical ones, like the daily totals. A year of a
+  ~190-ASIN catalog is about 60,000 rows: preview and confirmation take about a minute each.
+
+Import the **Sales Trend** (daily totals) export as well: marketplace-level figures (Overview,
+Sales and Advertising totals, Profit) come from it when present; the product rows answer
+per-product questions. The two are never added together.
 
 ### Sellerboard → marketplace period totals (`marketplace_period_metrics`)
 
@@ -145,8 +188,55 @@ A header-only template with exactly these columns is offered on both pages
   is never overwritten; correct it with **Edit product** on the product page (audited as
   `product.updated`).
 - An unknown price is stored empty and shown as "–", never as 0.
-- Products appear on every page once listed; sales, ads and stock per ASIN stay empty until a
-  per-ASIN source exists (the Scale Insights export is marketplace totals only).
+- Products appear on every page once listed; their sales and ads come from the Scale Insights
+  Product Sales Trend import (`product_daily_metrics`). Stock per ASIN stays empty until an
+  inventory source exists.
+
+### Shopify daily sales report (`shopify_daily_metrics`, source `shopify`)
+
+Shopify Analytics' report by day. The export's own headers map automatically: `Day`, `Total sales`,
+`Sessions`, `Sessions that completed checkout`, `Gross sales`, `Discounts`, `Orders`,
+`Sessions with cart additions`, `Returning customers`, `Gross profit`. `Conversion rate`,
+`Average order value` and `Gross margin` are ignored and recomputed (ratios of sums):
+conversion = checkout sessions ÷ sessions; AOV = (gross sales + discounts) ÷ orders (Shopify's
+definition; reproduces the sheet); add-to-cart rate = cart sessions ÷ sessions. Returning customers
+is a sum of daily counts, not distinct people. One row per client and day; re-importing a day
+replaces it (newer export wins). A generic import of the same day never adds to a Shopify one.
+
+### Shopify ads & costs (`shopify_period_costs`, sources `sellerboard`, `meta_ads`, `generic`, or typed in)
+
+The bi-weekly sheet's SHOPIFY PROFIT tab: **Shopify Sales** (period financials, kept apart from the
+daily report's total sales), shipping costs, payment fees, cost of goods, tax, advertising cost
+(Facebook), advertising cost (Google), Amazon fees → FBA fee (MCF); optionally Meta Ads results
+(purchases value, purchases, clicks (all), impressions). The tab's labels are aliases, so a flat
+export of it maps itself. One row per period; a single `Day` column makes one-day periods. Each
+source fills only its own columns. For the same period and field: typed-in figures win, then
+the template, then Sellerboard, then Meta Ads, then generic (`data_feeder.shopify_cost_source_priority`).
+
+**Shopify costs template (source `template`).** For figures with no export, the team downloads
+**Data Feeder › Shopify Financials › Download template** (XLSX, `GET
+/data-feeder/shopify-financials/template?periods=6`): sheet 1 has the headers above (they map
+themselves) and the last six dashboard bi-weeks (Thursday–Wednesday) already dated; sheet 2 says how
+to fill it in. They fill it in Excel or Google Sheets, save or download it as XLSX or CSV, and import
+it with source "Shopify costs template" (the **Import filled template** button pre-selects it).
+Rows left without amounts are skipped, not rejected; a blank cell is "not known", 0 is zero. The
+"Contribution profit" check column and "Notes" are ignored on import. Re-importing a period replaces
+it. Priority: typed-in figures, then the template, then Sellerboard, Meta Ads, generic.
+
+**Data Feeder › Shopify Financials** is the form for typing a period in (team leads and admins;
+`feeder.fees`). Saving the same period again replaces it; every change is audited.
+
+**Reporting.** Contribution profit = Shopify Sales − shipping − payment fees − COGS − tax − Meta
+spend − Google spend − MCF fees; margin = contribution ÷ Shopify Sales; TROAS = Shopify Sales ÷
+(Meta + Google spend). A cost or ad figure counts for a report window only when its periods lie
+inside the window and cover every day of it exactly once: partial coverage shows "—" rather than an
+inflated profit, and a longer period is never spread over days. Enter the same dates as the report
+period (or daily rows). Verified: the sheet's 30 Sep – 13 Oct 2026 figures reproduce its −$512.91
+contribution profit, −4.32 % margin, $5,547.55 total ad spend and 2.14 TROAS.
+
+Meta "Ad Sales", "Ad Orders", CTR and CPC show only when Meta Ads results are imported or typed in;
+Google/wetracked attribution has no agreed file layout yet and is not shown
+(reports/REPORTING-OPEN-QUESTIONS.md §6).
 
 ## Product COGS (effective-dated)
 
@@ -213,7 +303,8 @@ but not shown as dashboard KPIs.
 
 - Imports run synchronously within the request (fine within the limits above). Very large
   files would need a queue worker (`QUEUE_CONNECTION=database` is configured, no worker runs).
-- There is no correction mode for imported facts: conflicts are reported, never applied.
+- Imported marketplace metrics are replaced by newer imports of the same source; the replaced
+  values are not kept (the earlier batch's import rows still hold them).
 - No saved mapping templates per client and source yet.
 - Mock mode parses uploaded CSVs but not XLSX (a sample Scale Insights layout is shown) and keeps
   nothing after a restart.

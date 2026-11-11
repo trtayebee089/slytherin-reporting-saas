@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\AskRequest;
 use App\Services\Collaboration\AskService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class AskController extends Controller
 {
@@ -16,8 +17,8 @@ class AskController extends Controller
     }
 
     /** GET /ask/suggestions */
-    public function suggestions(): JsonResponse
+    public function suggestions(Request $request): JsonResponse
     {
-        return response()->json(AskService::SUGGESTIONS);
+        return response()->json(AskService::suggestionsFor($request->user()));
     }
 }

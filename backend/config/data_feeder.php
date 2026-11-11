@@ -10,6 +10,26 @@
 $money = ['type' => 'money'];
 $int = ['type' => 'integer'];
 
+// Ratios Scale Insights calculates. Imported and kept exactly as exported (percentages as
+// fractions, 5.56 % = 0.0556) in the row's exported_ratios, for reference and reconciliation:
+// the dashboard always recomputes its own ratios from the raw totals.
+$ratio = fn (string $label, array $aliases) => ['type' => 'ratio', 'required' => false, 'store' => 'exported_ratios', 'label' => "$label (as exported)", 'aliases' => $aliases];
+$scaleInsightsRatios = [
+    'refund_per_unit' => $ratio('Refund / unit', ['Refund/Unit', 'Refund per Unit']),
+    'conversions' => $ratio('Conversions', ['Conversions']),
+    'unit_session_pct' => $ratio('Unit session %', ['Unit Session %', 'Unit Session Percentage']),
+    'tacos' => $ratio('TACoS', ['TACOS', 'TACoS']),
+    'roi' => $ratio('ROI', ['ROI']),
+    'margin' => $ratio('Margin', ['Margin']),
+    'acos' => $ratio('ACoS', ['ACOS', 'ACoS']),
+    'ppc_sales_pct' => $ratio('PPC sales %', ['PPC Sales %']),
+    'ppc_ctr' => $ratio('PPC CTR', ['PPC CTR', 'CTR']),
+    'ppc_conversion' => $ratio('PPC conversion', ['PPC Conversion', 'PPC Conversions']),
+    'cost_per_click' => $ratio('Cost per click', ['Cost Per Click', 'CPC']),
+    'ppc_cost_per_order' => $ratio('PPC cost per order', ['PPC Cost Per Order']),
+    'avg_sales_price' => $ratio('Average sales price', ['Avg Sales Price', 'Average Sales Price']),
+];
+
 return [
     'limits' => [
         'max_file_bytes' => (int) env('IMPORT_MAX_FILE_BYTES', 20 * 1024 * 1024),
@@ -57,13 +77,53 @@ return [
                 // Profits = Payout − COGS). Kept as exported for reconciliation, never used as inputs.
                 'payout' => $money + ['required' => false, 'label' => 'Payout (as exported)', 'aliases' => ['Payout']],
                 'profits' => $money + ['required' => false, 'label' => 'Profit (as exported)', 'aliases' => ['Profits', 'Profit']],
-            ],
-            // Ratios and splits the source calculates; the dashboard recomputes them from the imported totals
-            'ignored' => [
-                'ROI', 'Margin', 'Refund/Unit', 'Organic Orders', 'Organic Units', 'Conversions', 'Unit Session %',
-                'PPC Sales %', 'Cost Per Click', 'PPC Conversions', 'ACOS', 'TACOS', 'CTR', 'PPC Cost Per Order',
-                'Avg Sales Price', 'PPC Data',
-            ],
+                'organic_orders' => $int + ['required' => false, 'label' => 'Organic orders', 'aliases' => ['Organic Orders']],
+                'organic_units' => $int + ['required' => false, 'label' => 'Organic units', 'aliases' => ['Organic Units']],
+            ] + $scaleInsightsRatios,
+            // A section label some exports repeat as a column; it holds no data
+            'ignored' => ['PPC Data'],
+        ],
+
+        // Per-ASIN daily figures (Scale Insights "Product Sales Trend": one row per product and day).
+        // Feeds the per-product reports; marketplace totals keep coming from the daily metrics above.
+        'product_daily_metrics' => [
+            'label' => 'Product daily metrics (per ASIN)',
+            'table' => 'daily_product_metrics',
+            'period' => 'row_date',
+            'requires' => ['market'],
+            'fields' => [
+                'start_date' => ['type' => 'date', 'required' => true, 'label' => 'Date', 'aliases' => ['Start Date', 'Date', 'Day']],
+                'end_date' => ['type' => 'date', 'required' => false, 'label' => 'End date (must equal date)', 'aliases' => ['End Date']],
+                // "NA" marks a line that belongs to no product (e.g. Sponsored Brands spend): kept as unattributed ad metrics
+                'asin' => ['type' => 'asin_or_none', 'required' => true, 'label' => 'ASIN', 'aliases' => ['ASIN', 'Child ASIN']],
+                'parent_asin' => ['type' => 'asin_or_none', 'required' => false, 'label' => 'Parent ASIN', 'aliases' => ['Parent', 'Parent ASIN']],
+                'sku' => ['type' => 'text', 'required' => false, 'label' => 'SKU', 'aliases' => ['SKU', 'Seller SKU']],
+                'title' => ['type' => 'text', 'required' => false, 'label' => 'Product name', 'aliases' => ['Short Name', 'Title', 'Product Name', 'Name']],
+                'sales' => $money + ['required' => true, 'label' => 'Sales', 'aliases' => ['Sales', 'Ordered Product Sales', 'Revenue']],
+                'units' => $int + ['required' => true, 'label' => 'Units', 'aliases' => ['Units', 'Units Ordered']],
+                'orders' => $int + ['required' => false, 'label' => 'Orders', 'aliases' => ['Orders']],
+                'organic_orders' => $int + ['required' => false, 'label' => 'Organic orders', 'aliases' => ['Organic Orders']],
+                'organic_units' => $int + ['required' => false, 'label' => 'Organic units', 'aliases' => ['Organic Units']],
+                'sessions' => $int + ['required' => false, 'label' => 'Sessions', 'aliases' => ['Sessions']],
+                'refund_units' => $int + ['required' => false, 'label' => 'Refund units', 'aliases' => ['Refund Units']],
+                'refund_cost' => $money + ['required' => false, 'label' => 'Refund cost', 'aliases' => ['Refund Cost', 'Refunds']],
+                'promotion_value' => $money + ['required' => false, 'label' => 'Promotion value', 'aliases' => ['Promotion Value']],
+                'promotions' => $int + ['required' => false, 'label' => 'Promotions (count)', 'aliases' => ['Promotions']],
+                'vat' => $money + ['required' => false, 'label' => 'VAT', 'aliases' => ['VAT']],
+                'recoverable_vat_on_fees' => $money + ['required' => false, 'label' => 'Recoverable VAT on fees', 'aliases' => ['Recoverable VAT on Fees']],
+                'referral_fees' => $money + ['required' => false, 'label' => 'Referral fees', 'aliases' => ['Referral Fees']],
+                'fulfillment_fees' => $money + ['required' => false, 'label' => 'Fulfillment fees', 'aliases' => ['Fulfillment Fees', 'FBA Fees']],
+                'cost_of_goods' => $money + ['required' => false, 'label' => 'Cost of goods', 'aliases' => ['Cost of Goods', 'COGS']],
+                'ppc_cost' => $money + ['required' => false, 'label' => 'PPC cost', 'aliases' => ['PPC Cost', 'Ad Spend', 'Advertising Cost']],
+                'ppc_sales' => $money + ['required' => false, 'label' => 'PPC sales', 'aliases' => ['PPC Sales', 'Ad Sales']],
+                'ppc_orders' => $int + ['required' => false, 'label' => 'PPC orders', 'aliases' => ['PPC Orders', 'Ad Orders']],
+                'ppc_units' => $int + ['required' => false, 'label' => 'PPC units', 'aliases' => ['PPC Units', 'Ad Units']],
+                'ppc_impressions' => $int + ['required' => false, 'label' => 'PPC impressions', 'aliases' => ['PPC Impressions', 'Impressions']],
+                'ppc_clicks' => $int + ['required' => false, 'label' => 'PPC clicks', 'aliases' => ['PPC Clicks', 'Clicks']],
+                'payout' => $money + ['required' => false, 'label' => 'Payout (as exported)', 'aliases' => ['Payout']],
+                'profits' => $money + ['required' => false, 'label' => 'Profit (as exported)', 'aliases' => ['Profits', 'Profit']],
+            ] + $scaleInsightsRatios,
+            'ignored' => ['PPC Data'],
         ],
 
         // Marketplace totals for an explicit period (Sellerboard country totals)
@@ -87,6 +147,67 @@ return [
                 'cost_of_goods' => $money + ['required' => false, 'label' => 'Cost of goods', 'aliases' => ['Cost of Goods', 'COGS']],
             ],
             'ignored' => ['Total', 'TACOS', 'Margin', 'ROI'],
+        ],
+
+        // Shopify store daily report (Analytics › Reports, by day). Aliases are the export's own
+        // headers; the ratios it adds (conversion rate, AOV, gross margin) are recomputed.
+        'shopify_daily_metrics' => [
+            'label' => 'Shopify daily sales report',
+            'table' => 'shopify_daily_metrics',
+            'period' => 'row_date',
+            'requires' => [],
+            'fields' => [
+                'date' => ['type' => 'date', 'required' => true, 'label' => 'Day', 'aliases' => ['Day', 'Date']],
+                'total_sales' => $money + ['required' => true, 'label' => 'Total sales', 'aliases' => ['Total sales', 'Total Sales']],
+                'sessions' => $int + ['required' => true, 'label' => 'Sessions', 'aliases' => ['Sessions', 'Online store sessions']],
+                'orders' => $int + ['required' => true, 'label' => 'Orders', 'aliases' => ['Orders']],
+                'checkout_sessions' => $int + ['required' => false, 'label' => 'Sessions that completed checkout', 'aliases' => ['Sessions that completed checkout', 'Sessions converted']],
+                'gross_sales' => $money + ['required' => false, 'label' => 'Gross sales', 'aliases' => ['Gross sales']],
+                'discounts' => $money + ['required' => false, 'label' => 'Discounts', 'aliases' => ['Discounts']],
+                'cart_sessions' => $int + ['required' => false, 'label' => 'Sessions with cart additions', 'aliases' => ['Sessions with cart additions', 'Added to cart']],
+                'returning_customers' => $int + ['required' => false, 'label' => 'Returning customers', 'aliases' => ['Returning customers']],
+                'gross_profit' => $money + ['required' => false, 'label' => 'Gross profit (as exported)', 'aliases' => ['Gross profit']],
+            ],
+            'ignored' => ['Conversion rate', 'Average order value', 'Gross margin'],
+        ],
+
+        // Store costs and ad results gathered for the Shopify report: Meta Ads results and the
+        // Sellerboard-tracked costs. One row per period (a day is a period too). Every amount is
+        // optional, so each source fills only its own columns.
+        'shopify_period_costs' => [
+            'label' => 'Shopify ads & costs (Meta, Sellerboard)',
+            'table' => 'shopify_period_costs',
+            'period' => 'batch_or_row',
+            'requires' => [],
+            'fields' => [
+                'date' => ['type' => 'date', 'required' => false, 'label' => 'Day (one-day period)', 'aliases' => ['Day', 'Date']],
+                'period_start' => ['type' => 'date', 'required' => false, 'label' => 'Period start', 'aliases' => ['Period Start', 'Start Date', 'From', 'Reporting starts']],
+                'period_end' => ['type' => 'date', 'required' => false, 'label' => 'Period end', 'aliases' => ['Period End', 'End Date', 'To', 'Reporting ends']],
+                'currency' => ['type' => 'currency', 'required' => false, 'label' => 'Currency', 'aliases' => ['Currency']],
+                'shopify_sales' => $money + ['required' => false, 'label' => 'Shopify Sales (period financials)', 'aliases' => ['Shopify Sales', 'Shopify sales']],
+                'meta_ad_sales' => $money + ['required' => false, 'label' => 'Meta ad sales', 'aliases' => ['Purchases conversion value', 'Website purchases conversion value', 'Meta Ad Sales', 'Ad Sales (Meta)']],
+                'meta_ad_orders' => $int + ['required' => false, 'label' => 'Meta ad orders', 'aliases' => ['Purchases', 'Website purchases', 'Meta Ad Orders', 'Ad Orders (Meta)']],
+                'meta_ad_spend' => $money + ['required' => false, 'label' => 'Meta ad spend', 'aliases' => ['Amount spent (USD)', 'Amount spent', 'Meta Ad Spend', 'Ad Spend (Meta)', 'Advertising cost (Facebook)']],
+                'meta_clicks' => $int + ['required' => false, 'label' => 'Meta clicks (all)', 'aliases' => ['Clicks (all)', 'Clicks']],
+                'meta_impressions' => $int + ['required' => false, 'label' => 'Meta impressions', 'aliases' => ['Impressions']],
+                'meta_adds_to_cart' => $int + ['required' => false, 'label' => 'Meta adds to cart', 'aliases' => ['Adds to cart', 'Website adds to cart', 'Meta Adds to Cart']],
+                'meta_content_views' => $int + ['required' => false, 'label' => 'Meta content views', 'aliases' => ['Content views', 'Website content views', 'Meta Content Views']],
+                // Not stored: when an export has no Clicks / Impressions columns, they are worked out
+                // from spend ÷ CPC (all) and clicks ÷ CTR (all). Meta exports CTR as a percent number.
+                'meta_cpc' => $money + ['required' => false, 'label' => 'Meta CPC (all), to work out clicks', 'aliases' => ['CPC (all)', 'CPC (all) (USD)', 'CPC (cost per link click)']],
+                'meta_ctr' => $money + ['required' => false, 'label' => 'Meta CTR (all) %, to work out impressions', 'aliases' => ['CTR (all)']],
+                // Ad set / campaign breakdown: rows of the same period are added together
+                'ad_set_name' => ['type' => 'text', 'required' => false, 'label' => 'Ad set / campaign (rows of a period are added up)', 'aliases' => ['Ad set name', 'Campaign name', 'Ad name']],
+                'google_ad_spend' => $money + ['required' => false, 'label' => 'Google Ads spend', 'aliases' => ['Google Ads', 'Google Ad Spend', 'Ad Spend (Google)', 'Advertising cost (Google)']],
+                'shipping_costs' => $money + ['required' => false, 'label' => 'Shipping costs', 'aliases' => ['Shipping', 'Shipping costs', 'Shipping Cost']],
+                'payment_fees' => $money + ['required' => false, 'label' => 'Payment fees', 'aliases' => ['Payment fees', 'Payment Fees', 'Transaction fees']],
+                'cost_of_goods' => $money + ['required' => false, 'label' => 'Cost of goods', 'aliases' => ['Cost of Goods', 'COGS', 'Cost of Good']],
+                'taxes' => $money + ['required' => false, 'label' => 'Taxes', 'aliases' => ['Taxes', 'Tax', 'Sales tax']],
+                'mcf_fees' => $money + ['required' => false, 'label' => 'Amazon MCF fulfilment fees', 'aliases' => ['MCF', 'MCF Fees', 'Amazon MCF', 'Multi-Channel Fulfillment', 'Amazon fees -> FBA fee (MCF)', 'FBA fee (MCF)']],
+            ],
+            'ignored' => ['Month', 'Week', 'ROAS', 'Purchase ROAS (return on ad spend)', 'Margin', 'CONTRIBUTION PROFIT', 'Contribution profit', 'Note', 'Notes', '% of Revenue'],
+            // A row that has its dates but no amounts is an unfilled template row: skipped, not rejected
+            'skip_rows_without' => ['shopify_sales', 'meta_ad_sales', 'meta_ad_orders', 'meta_ad_spend', 'meta_clicks', 'meta_impressions', 'meta_adds_to_cart', 'meta_content_views', 'google_ad_spend', 'shipping_costs', 'payment_fees', 'cost_of_goods', 'taxes', 'mcf_fees'],
         ],
 
         // Effective-dated product unit costs
@@ -137,23 +258,44 @@ return [
     // (sources are never added together)
     'daily_source_priority' => ['scale_insights', 'generic'],
 
+    // Shopify ads & costs: when two sources give the same field for the same period, the first wins
+    'shopify_cost_source_priority' => ['manual', 'template', 'sellerboard', 'meta_ads', 'generic'],
+
     'sources' => [
         'scale_insights' => [
             'label' => 'Scale Insights',
-            'types' => ['marketplace_daily_metrics'],
+            'types' => ['marketplace_daily_metrics', 'product_daily_metrics'],
             // The export has a title block; the header row contains these columns
             'header_markers' => ['Start Date', 'Sales'],
-            'note' => 'Daily metrics tab, one marketplace per file or sheet. Header row is detected automatically (row 3 in the audited exports); a repeated header row is skipped.',
+            'note' => 'One marketplace per file or sheet. "Sales Trend" (one row per day) is Marketplace daily metrics; "Product Sales Trend" (one row per ASIN and day, with Parent, ASIN, SKU and Short Name) is Product daily metrics. Every column is imported; the header row is detected automatically.',
         ],
         'sellerboard' => [
             'label' => 'Sellerboard',
-            'types' => ['marketplace_period_metrics', 'product_costs', 'products'],
+            'types' => ['marketplace_period_metrics', 'product_costs', 'products', 'shopify_period_costs'],
             'header_markers' => ['Sales', 'Units'],
             'note' => 'Flat table: one row per marketplace (and optionally per period). The Sellerboard dashboard block layout must be flattened first; no native Sellerboard export sample has been provided.',
         ],
+        'shopify' => [
+            'label' => 'Shopify',
+            'types' => ['shopify_daily_metrics'],
+            'header_markers' => ['Day', 'Total sales'],
+            'note' => 'Shopify Analytics report by day (Total sales, Sessions, Orders, Sessions that completed checkout, Gross sales, Discounts, Sessions with cart additions, Returning customers, Gross profit). Re-importing a day replaces it.',
+        ],
+        'template' => [
+            'label' => 'Shopify costs template (filled in by the team)',
+            'types' => ['shopify_period_costs'],
+            'header_markers' => ['Period start', 'Period end', 'Shopify Sales'],
+            'note' => 'The template from Data Feeder › Shopify Financials › Download template, filled in (Excel or Google Sheets) and saved as XLSX or CSV. Rows left without amounts are skipped. Importing a period again replaces it.',
+        ],
+        'meta_ads' => [
+            'label' => 'Meta Ads',
+            'types' => ['shopify_period_costs'],
+            'header_markers' => [],
+            'note' => 'Ads Manager export (Reports › Export table data, CSV or XLSX): one row per reporting period or per day, optionally broken down by ad set or campaign (rows of the same period are added up). Reads Reporting starts / ends, Amount spent, Purchases, Purchases conversion value, Adds to cart, Content views, and Clicks (all) + Impressions, or CPC (all) + CTR (all) to work them out. Importing a period again replaces it.',
+        ],
         'generic' => [
             'label' => 'Other / generic CSV or XLSX',
-            'types' => ['marketplace_daily_metrics', 'marketplace_period_metrics', 'product_costs', 'products'],
+            'types' => ['marketplace_daily_metrics', 'product_daily_metrics', 'marketplace_period_metrics', 'product_costs', 'products', 'shopify_daily_metrics', 'shopify_period_costs'],
             'header_markers' => [],
             'note' => 'Any flat table. Map each column in the preview step.',
         ],

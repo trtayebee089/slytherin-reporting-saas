@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\Permission;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\InventoryRequest;
 use App\Http\Requests\ReportRequest;
@@ -19,7 +20,8 @@ class AnalyticsController extends Controller
 {
     public function overview(ReportRequest $request, OverviewService $service): JsonResponse
     {
-        return response()->json($service->overview($request->report()));
+        // Profit rows of the report grid follow the Profit page's permission
+        return response()->json($service->overview($request->report(), $request->user()->hasPermission(Permission::ProfitView)));
     }
 
     public function sales(SalesRequest $request, SalesService $service): JsonResponse

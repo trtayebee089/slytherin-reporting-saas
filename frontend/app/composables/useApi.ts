@@ -39,6 +39,7 @@ export function useApi() {
       api<T>(path, { method: 'PUT', body, query }),
     patch: <T>(path: string, body?: object, query?: Query) =>
       api<T>(path, { method: 'PATCH', body, query }),
+    delete: <T>(path: string, query?: Query) => api<T>(path, { method: 'DELETE', query }),
     /** Multipart upload (FormData); the browser sets the boundary header */
     upload: <T>(path: string, form: FormData, query?: Query) =>
       api<T>(path, { method: 'POST', body: form, query }),

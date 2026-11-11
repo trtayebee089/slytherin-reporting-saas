@@ -98,7 +98,8 @@ export function resolvePeriod(
 /**
  * Comparison range for a period.
  * - previous: the same number of days immediately before
- * - last_year: 364 days back for week-based periods (keeps weekdays aligned), calendar year otherwise
+ * - last_year: the same calendar dates a year earlier (29 Feb → 28 Feb), for every period, as the
+ *   bi-weekly sheet does (decided 4 Nov 2026; was 364 days back for week-based periods)
  */
 export function comparisonRange(
   range: DateRange,
@@ -120,10 +121,7 @@ export function comparisonRange(
   return lastYearRange(range, preset)
 }
 
-export function lastYearRange(range: DateRange, preset: PeriodPreset = 'custom'): DateRange {
-  if (preset === 'biweek' || preset === 'week' || preset === 'custom') {
-    return { from: addDays(range.from, -364), to: addDays(range.to, -364) }
-  }
+export function lastYearRange(range: DateRange, _preset: PeriodPreset = 'custom'): DateRange {
   const shift = (d: string) => `${+d.slice(0, 4) - 1}${d.slice(4)}`.replace(/-02-29$/, '-02-28')
   return { from: shift(range.from), to: shift(range.to) }
 }

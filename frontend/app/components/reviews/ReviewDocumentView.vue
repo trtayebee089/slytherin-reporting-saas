@@ -11,19 +11,18 @@ const toast = useToast()
 const auth = useAuthStore()
 const { data, pending, error, refresh } = useReviews(() => props.type)
 
-// Local copy so saves and comments update instantly
-const sections = ref<ReviewSection[]>([])
-watch(
-  () => data.value?.sections,
-  (s) =>
-    (sections.value = s
-      ? s.map((x) => ({
-          ...x,
-          comments: x.comments.map((c) => ({ ...c, replies: [...c.replies] })),
-        }))
-      : []),
-  { immediate: true },
+/*
+ * Sections come from the fetched document, with local overrides so saves and comments show
+ * instantly. Derived (not copied in a watcher) so server and browser render the same list:
+ * watchers do not re-run during SSR once the data arrives, which caused a hydration mismatch.
+ */
+const overrides = ref<Partial<Record<MarketplaceCode, ReviewSection>>>({})
+watch(data, () => (overrides.value = {}))
+const sections = computed<ReviewSection[]>(() =>
+  (data.value?.sections ?? []).map((s) => overrides.value[s.marketplace] ?? s),
 )
+const setSection = (s: ReviewSection) =>
+  (overrides.value = { ...overrides.value, [s.marketplace]: s })
 
 const subtitle = computed(() => {
   const p = data.value?.period
@@ -35,12 +34,12 @@ const subtitle = computed(() => {
 const approved = computed(() => sections.value.filter((s) => s.status === 'approved').length)
 
 function onUpdated(updated: ReviewSection) {
-  sections.value = sections.value.map((s) =>
-    s.marketplace === updated.marketplace ? { ...updated, comments: s.comments } : s,
-  )
+  const current = sections.value.find((s) => s.marketplace === updated.marketplace)
+  setSection({ ...updated, comments: current?.comments ?? updated.comments })
 }
 
-/* Comments side panel. TODO(backend): POST/PATCH /reviews/:type/:marketplace/comments */
+/* Comments side panel: saved through the API, the panel shows the thread the server returns */
+const reviewActions = useReviewActions(() => props.type)
 const commentsFor = ref<MarketplaceCode | null>(null)
 const commentsOpen = computed({
   get: () => !!commentsFor.value,
@@ -53,40 +52,50 @@ const activeSection = computed(() =>
 )
 const me = computed(() => auth.user?.name ?? 'You')
 
-function addComment(body: string) {
-  activeSection.value?.comments.push({
-    id: crypto.randomUUID(),
-    author: me.value,
-    body,
-    createdAt: new Date().toISOString(),
-    resolved: false,
-    replies: [],
-  } satisfies Comment)
-}
-function reply(id: string, body: string) {
-  activeSection.value?.comments
-    .find((c) => c.id === id)
-    ?.replies.push({
-      id: crypto.randomUUID(),
-      author: me.value,
-      body,
-      createdAt: new Date().toISOString(),
-    })
-}
-function resolve(id: string, resolved: boolean) {
-  const c = activeSection.value?.comments.find((x) => x.id === id)
-  if (c) c.resolved = resolved
-}
-
-/* Version history (mock) */
-const historyOpen = ref(false)
-function restore(label: string) {
-  historyOpen.value = false
-  toast.add({
-    title: `Restored ${label}`,
-    description: 'Demo only: content was not changed.',
-    icon: 'i-lucide-history',
+/** Put the server's copy of a thread into the open section (new thread or updated one) */
+function applyThread(mp: MarketplaceCode, thread: Comment) {
+  const s = sections.value.find((x) => x.marketplace === mp)
+  if (!s) return
+  const exists = s.comments.some((c) => c.id === thread.id)
+  setSection({
+    ...s,
+    comments: exists
+      ? s.comments.map((c) => (c.id === thread.id ? thread : c))
+      : [...s.comments, thread],
   })
+}
+async function commentAction(run: (mp: MarketplaceCode) => Promise<Comment>) {
+  const mp = commentsFor.value
+  if (!mp) return
+  try {
+    applyThread(mp, await run(mp))
+  } catch (e) {
+    toast.add({ title: apiError(e).message, color: 'error', icon: 'i-lucide-circle-alert' })
+  }
+}
+const addComment = (body: string) => commentAction((mp) => reviewActions.addComment(mp, body))
+const reply = (id: string, body: string) =>
+  commentAction((mp) => reviewActions.addComment(mp, body, id))
+const resolve = (id: string, resolved: boolean) =>
+  commentAction((mp) => reviewActions.resolveComment(mp, id, resolved))
+
+/* Version history: restoring copies that version's narrative back as a new version */
+const canEdit = useCan('reviews.edit')
+const canSend = useCan('reviews.approve')
+const historyOpen = ref(false)
+const restoring = ref<string | null>(null)
+async function restore(id: string, label: string) {
+  restoring.value = id
+  try {
+    onUpdated(await reviewActions.restoreVersion(id))
+    historyOpen.value = false
+    toast.add({ title: `Restored ${label}`, icon: 'i-lucide-history', color: 'success' })
+    await refresh()
+  } catch (e) {
+    toast.add({ title: apiError(e).message, color: 'error', icon: 'i-lucide-circle-alert' })
+  } finally {
+    restoring.value = null
+  }
 }
 
 const sendOpen = ref(false)
@@ -109,6 +118,7 @@ const sendOpen = ref(false)
           @click="historyOpen = true"
         />
         <UButton
+          v-if="canSend"
           size="sm"
           icon="i-lucide-send"
           label="Send to client"
@@ -196,14 +206,15 @@ const sendOpen = ref(false)
             {{ v.marketplace }}
           </p>
           <UButton
-            v-if="i > 0"
+            v-if="i > 0 && canEdit"
             size="xs"
             color="neutral"
             variant="link"
             class="px-0"
             icon="i-lucide-rotate-ccw"
             :label="`Restore ${v.label}`"
-            @click="restore(v.label)"
+            :loading="restoring === v.id"
+            @click="restore(v.id, v.label)"
           />
         </li>
       </ol>

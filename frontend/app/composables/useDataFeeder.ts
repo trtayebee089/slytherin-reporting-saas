@@ -15,6 +15,9 @@ import type {
   ProductCostEntry,
   SaveCostRequest,
   SaveFeeRequest,
+  ShopifyFinancialsEntry,
+  ShopifyFinancialsInput,
+  ShopifyFinancialsResponse,
 } from '~/types/api'
 
 /** GET /data-feeder/meta: import types, sources, fields, markets, fee categories */
@@ -57,6 +60,14 @@ export function useFees(params: MaybeRefOrGetter<{ status?: string; page?: numbe
     to: filters.range.to,
     pageSize: 50,
     ...toValue(params),
+  }))
+}
+
+/** GET /data-feeder/shopify-financials: Shopify Sales and store costs per period, every source */
+export function useShopifyFinancials() {
+  const filters = useFiltersStore()
+  return useApiFetch<ShopifyFinancialsResponse>('/data-feeder/shopify-financials', () => ({
+    client: filters.client,
   }))
 }
 
@@ -108,6 +119,17 @@ export function useDataFeederActions() {
       api.put<AmazonFeeEntry>(`/data-feeder/fees/${entryId}`, req, client()),
     voidFee: (entryId: string, reason: string) =>
       api.post<AmazonFeeEntry>(`/data-feeder/fees/${entryId}/void`, { reason }, client()),
+    saveShopifyFinancials: (req: ShopifyFinancialsInput) =>
+      api.put<ShopifyFinancialsEntry>('/data-feeder/shopify-financials', req, client()),
+    deleteShopifyFinancials: (id: number) =>
+      api.delete<{ ok: true }>(`/data-feeder/shopify-financials/${id}`, client()),
+    /** The fill-in workbook with the last `periods` dashboard bi-weeks already dated */
+    downloadShopifyTemplate: (periods = 6) =>
+      api.download(
+        '/data-feeder/shopify-financials/template',
+        `shopify-costs-template-${client().client}.xlsx`,
+        { ...client(), periods },
+      ),
   }
 }
 
@@ -128,4 +150,5 @@ export const ROW_STATUS_LABELS: Record<string, string> = {
   identical: 'Already stored',
   conflict: 'Conflicts with stored data',
   imported: 'Imported',
+  replaced: 'Overridden',
 }

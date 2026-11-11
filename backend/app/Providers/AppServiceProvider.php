@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Services\Ask\AskModel;
+use App\Services\Ask\OpenAiAskModel;
 use App\Services\Reporting\InventoryService;
 use App\Support\Reporting\DataFreshness;
 use App\Support\Reporting\MetricsRepository;
@@ -22,6 +24,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(DataFreshness::class);
         $this->app->scoped(InventoryService::class);
         $this->app->scoped(ClientAccess::class);
+        // Ask the Data wording: OpenAI when OPENAI_API_KEY is set, otherwise the rule engine's own text
+        $this->app->bind(AskModel::class, OpenAiAskModel::class);
     }
 
     public function boot(): void

@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\AskController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DataFeeder\CostController;
 use App\Http\Controllers\Api\DataFeeder\FeeController;
+use App\Http\Controllers\Api\DataFeeder\ShopifyFinancialsController;
 use App\Http\Controllers\Api\DataFeeder\ImportController;
 use App\Http\Controllers\Api\MetaController;
 use App\Http\Controllers\Api\PasswordResetController;
@@ -84,6 +85,19 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         ->whereIn('type', ['weekly', 'monthly'])
         ->where('marketplace', '[A-Za-z]{2}')
         ->middleware('permission:reviews.edit|reviews.approve');
+    // Anyone who can read the review may comment (client viewers included); staff resolve threads
+    Route::post('reviews/{type}/{marketplace}/comments', [ReviewController::class, 'comment'])
+        ->whereIn('type', ['weekly', 'monthly'])->where('marketplace', '[A-Za-z]{2}')
+        ->middleware(['permission:reviews.view', 'throttle:ask']);
+    Route::patch('reviews/{type}/{marketplace}/comments/{id}', [ReviewController::class, 'resolveComment'])
+        ->whereIn('type', ['weekly', 'monthly'])->where('marketplace', '[A-Za-z]{2}')->whereNumber('id')
+        ->middleware('permission:reviews.edit|reviews.approve');
+    Route::post('reviews/{type}/versions/{id}/restore', [ReviewController::class, 'restore'])
+        ->whereIn('type', ['weekly', 'monthly'])->whereNumber('id')
+        ->middleware('permission:reviews.edit');
+    Route::post('reviews/{type}/send', [ReviewController::class, 'send'])
+        ->whereIn('type', ['weekly', 'monthly'])
+        ->middleware(['permission:reviews.approve', 'throttle:ask']);
     Route::post('ask', [AskController::class, 'ask'])->middleware(['permission:ask.view', 'throttle:ask']);
     Route::get('ask/suggestions', [AskController::class, 'suggestions'])->middleware('permission:ask.view');
 
@@ -119,6 +133,8 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
             Route::get('cogs/{asin}', [CostController::class, 'show'])->where('asin', '[A-Za-z0-9]{10}');
             Route::get('fees', [FeeController::class, 'index']);
             Route::get('fees/{entryId}', [FeeController::class, 'show'])->whereNumber('entryId');
+            Route::get('shopify-financials', [ShopifyFinancialsController::class, 'index']);
+            Route::get('shopify-financials/template', [ShopifyFinancialsController::class, 'template']);
         });
         Route::middleware(['permission:feeder.import', 'throttle:imports'])->group(function () {
             Route::post('imports', [ImportController::class, 'store']);
@@ -131,6 +147,8 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
             Route::post('fees', [FeeController::class, 'store']);
             Route::put('fees/{entryId}', [FeeController::class, 'update'])->whereNumber('entryId');
             Route::post('fees/{entryId}/void', [FeeController::class, 'void'])->whereNumber('entryId');
+            Route::put('shopify-financials', [ShopifyFinancialsController::class, 'save']);
+            Route::delete('shopify-financials/{id}', [ShopifyFinancialsController::class, 'destroy'])->whereNumber('id');
         });
     });
 });

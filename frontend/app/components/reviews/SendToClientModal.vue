@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * "Send to client" preview (UI only). Shows exactly what the client would receive.
- * TODO(backend): POST /reviews/:type/send with recipients, subject and message.
+ * "Send to client": preview, then POST /reviews/:type/send. Recipients must be users with access
+ * to this client (the API rejects anyone else); mail goes through the server's configured mailer.
  */
 import type { ReviewDocument } from '~/types/api'
 
@@ -23,17 +23,30 @@ watch(open, (o) => {
 
 const notApproved = computed(() => props.doc.sections.filter((s) => s.status !== 'approved'))
 
+const { send: sendReview } = useReviewActions(() => props.doc.type)
+const sendError = ref('')
 async function send() {
   sending.value = true
-  await new Promise((r) => setTimeout(r, 700))
-  sending.value = false
-  open.value = false
-  toast.add({
-    title: 'Review sent',
-    description: `To ${recipients.value.join(', ')} (demo, nothing was emailed)`,
-    icon: 'i-lucide-mail-check',
-    color: 'success',
-  })
+  sendError.value = ''
+  try {
+    const res = await sendReview({
+      recipients: recipients.value,
+      subject: subject.value,
+      message: message.value,
+    })
+    open.value = false
+    toast.add({
+      title: 'Review sent',
+      description: `To ${res.sentTo.join(', ')}`,
+      icon: 'i-lucide-mail-check',
+      color: 'success',
+    })
+  } catch (e) {
+    const { message: msg, fields } = apiError(e)
+    sendError.value = fields.recipients || fields.subject || msg
+  } finally {
+    sending.value = false
+  }
 }
 </script>
 
@@ -54,7 +67,14 @@ async function send() {
           :title="`${notApproved.length} section${notApproved.length > 1 ? 's are' : ' is'} not approved yet`"
           :description="`${notApproved.map((s) => s.marketplace).join(', ')} will be sent as they are now.`"
         />
-        <UFormField label="To">
+        <UAlert
+          v-if="sendError"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-circle-alert"
+          :title="sendError"
+        />
+        <UFormField label="To" description="People with access to this client in the dashboard">
           <UInputTags v-model="recipients" placeholder="Add email…" class="w-full" />
         </UFormField>
         <UFormField label="Subject">

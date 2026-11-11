@@ -26,7 +26,7 @@ export const useUiStore = defineStore('ui', () => {
       clients.value.find((c) => c.id === filters.client) ??
       clients.value[0] ?? {
         id: filters.client,
-        name: filters.client,
+        name: allClients.value.length ? filters.client : 'No client yet',
         marketplaces: [],
         timezone: 'UTC',
         sellerIds: {},

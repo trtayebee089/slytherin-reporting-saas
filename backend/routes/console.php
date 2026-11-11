@@ -22,7 +22,20 @@ Artisan::command('alerts:evaluate {client? : Client slug; all clients when omitt
     }
 })->purpose('Raise alerts from the latest data using the enabled alert rules');
 
-Artisan::command('app:create-admin {email} {--name= : Display name}', function () {
+/** Give the user a random password, activate the account and print the password once. */
+$printNewPassword = function (User $user, $command): void {
+    $password = Str::password(20, symbols: false);
+    $user->forceFill(['password' => $password, 'status' => UserStatus::Active])->save();
+    // Unused invite/reset links stop working once a password is set here
+    DB::table(config('auth.passwords.users.table'))->where('email', $user->email)->delete();
+    $command->newLine();
+    $command->line("  Email:    {$user->email}");
+    $command->line("  Password: $password");
+    $command->newLine();
+    $command->warn('Shown only once: save it in a password manager. Run app:set-password again to replace it.');
+};
+
+Artisan::command('app:create-admin {email} {--name= : Display name} {--show-password : Set a random password and print it here instead of emailing a set-password link}', function () use ($printNewPassword) {
     $email = Str::lower(trim($this->argument('email')));
     if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $this->error("\"$email\" is not an email address.");
@@ -34,11 +47,35 @@ Artisan::command('app:create-admin {email} {--name= : Display name}', function (
 
         return 1;
     }
-    // No password is set or printed here: the admin chooses one through the emailed link
-    User::create(['email' => $email, 'name' => (string) $this->option('name'), 'role' => Role::Admin, 'status' => UserStatus::Invited, 'password' => null]);
+    $user = User::create(['email' => $email, 'name' => (string) $this->option('name'), 'role' => Role::Admin, 'status' => UserStatus::Invited, 'password' => null]);
+    if ($this->option('show-password')) {
+        $printNewPassword($user, $this);
+        $this->info("Admin $email created.");
+
+        return 0;
+    }
+    // Default: no password is set or printed here; the admin chooses one through the emailed link
     Password::broker('invites')->sendResetLink(['email' => $email]);
     $this->info("Admin $email invited. The set-password link was emailed".(config('mail.default') === 'log' ? ' (MAIL_MAILER=log: see storage/logs/laravel.log).' : '.'));
-})->purpose('Create an admin account that sets its own password via an emailed link');
+})->purpose('Create an admin account that sets its own password via an emailed link (or --show-password)');
+
+Artisan::command('app:set-password {email}', function () use ($printNewPassword) {
+    $user = User::query()->where('email', Str::lower(trim($this->argument('email'))))->first();
+    if (! $user) {
+        $this->error('No user with that email.');
+
+        return 1;
+    }
+    if ($user->status === UserStatus::Disabled) {
+        $this->error('That account is disabled; enable it in Settings › Users first.');
+
+        return 1;
+    }
+    $printNewPassword($user, $this);
+    // Revoke existing sign-ins so only the new password works
+    $user->tokens()->delete();
+    $this->info("New password set for {$user->email}; it was signed out everywhere.");
+})->purpose('Set a random password for a user (e.g. an invited admin) and print it in the terminal');
 
 Artisan::command('app:purge-demo-data {--dry-run : Only report what would be deleted}', function () {
     if (app()->environment('production')) {

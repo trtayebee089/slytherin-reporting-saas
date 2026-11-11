@@ -256,6 +256,73 @@ export interface OverviewResponse {
   attention: AlertItem[]
   checklist: ChecklistItem[]
   marketplaces: MarketplaceBreakdownRow[]
+  /** Bi-weekly report grid (previous · current · same period last year), one block per marketplace */
+  scorecard: OverviewScorecard
+  /** Daily sales per channel (Amazon, then Shopify when loaded): current · previous · last year */
+  channels?: ChannelDailySales[]
+  /** Last five periods of the selected length (oldest first), each against the same dates last year */
+  periodTrends?: PeriodTrendPoint[]
+}
+
+/** One channel's daily sales chart. Values are null on days with no loaded data. */
+export interface ChannelDailySales {
+  key: 'amazon' | 'shopify'
+  label: string
+  currency: Currency
+  daily: Array<{
+    date: ISODate
+    previousDate: ISODate | null
+    lastYearDate: ISODate | null
+    current: number | null
+    previous: number | null
+    lastYear: number | null
+  }>
+}
+
+export interface PeriodTrendValues {
+  /** Ad sales ÷ total sales */
+  adShare: number
+  /** Ad orders ÷ ad clicks */
+  cvr: number
+  tacos: number
+}
+
+export interface PeriodTrendPoint {
+  current: { from: ISODate; to: ISODate }
+  lastYear: { from: ISODate; to: ISODate }
+  /** null = no data loaded for that window */
+  values: PeriodTrendValues | null
+  lastYearValues: PeriodTrendValues | null
+}
+
+/** One metric row of the report grid. Changes are relative (0.05 = +5%); null = no baseline. */
+export interface ScorecardRow {
+  key: string
+  label: string
+  /** 'decimal' = a plain ratio such as ROAS (2.14) */
+  format: 'money' | 'number' | 'percent' | 'decimal'
+  /** Which direction is good: drives the green/red colouring */
+  better: 'up' | 'down'
+  current: number | null
+  previous: number | null
+  lastYear: number | null
+  previousChange: number | null
+  lastYearChange: number | null
+}
+
+export interface ScorecardBlock {
+  /** 'amazon' marketplace blocks; 'shopify' = the client's Shopify store (US) */
+  channel: 'amazon' | 'shopify'
+  /** 'ALL' = every marketplace in scope, rolled up to USD */
+  marketplace: MarketplaceCode | 'ALL'
+  label: string
+  currency: Currency
+  rows: ScorecardRow[]
+}
+
+export interface OverviewScorecard {
+  ranges: { current: DateRange; previous: DateRange | null; lastYear: DateRange | null }
+  blocks: ScorecardBlock[]
 }
 
 /* ───────────────────────────── Sales ───────────────────────────── */
@@ -863,6 +930,8 @@ export interface AskResponse {
   visualization: AskVisualization | null
   query: string
   suggestions: string[]
+  /** 'rules' (built-in engine) or the model that worded the answer, e.g. 'claude-opus-5-5' */
+  engine?: string
 }
 
 /** GET /ask/suggestions → */
@@ -1041,19 +1110,30 @@ export interface SaveProductRequest {
 /* ───────────────────────────── Data Feeder ───────────────────────────── */
 
 export type ImportType =
-  'marketplace_daily_metrics' | 'marketplace_period_metrics' | 'product_costs' | 'products'
-export type ImportSource = 'scale_insights' | 'sellerboard' | 'generic'
+  | 'marketplace_daily_metrics'
+  | 'product_daily_metrics'
+  | 'marketplace_period_metrics'
+  | 'product_costs'
+  | 'products'
+  | 'shopify_daily_metrics'
+  | 'shopify_period_costs'
+export type ImportSource =
+  'scale_insights' | 'sellerboard' | 'shopify' | 'template' | 'meta_ads' | 'generic'
 export type ImportStatus = 'uploaded' | 'preview_ready' | 'committed' | 'failed'
 export type ImportRowStatus =
-  'valid' | 'invalid' | 'duplicate' | 'identical' | 'conflict' | 'imported'
+  'valid' | 'invalid' | 'duplicate' | 'identical' | 'conflict' | 'imported' | 'replaced'
 export type ImportFieldType =
   | 'date'
   | 'money'
+  /** A ratio as exported (percentages as fractions), kept for reference */
+  | 'ratio'
   | 'integer'
   | 'currency'
   | 'market'
   | 'dashboard_marketplace'
   | 'asin'
+  /** An ASIN, or "NA" for a line that belongs to no product */
+  | 'asin_or_none'
   | 'text'
   | 'url'
 export type DateFormatChoice = 'auto' | 'm/d/Y' | 'd/m/Y'
@@ -1301,4 +1381,44 @@ export interface FeeHistoryResponse {
   entryId: string
   versions: AmazonFeeEntry[]
   audit: AuditEntry[]
+}
+
+/* ───────────── Shopify period financials (Data Feeder › Shopify) ───────────── */
+
+/** One period of the bi-weekly sheet's SHOPIFY PROFIT tab. Amounts in USD; null = not entered. */
+export interface ShopifyFinancialsInput {
+  periodStart: ISODate
+  periodEnd: ISODate
+  shopifySales: number | null
+  shippingCosts: number | null
+  paymentFees: number | null
+  costOfGoods: number | null
+  taxes: number | null
+  metaAdSpend: number | null
+  googleAdSpend: number | null
+  mcfFees: number | null
+  metaAdSales?: number | null
+  metaAdOrders?: number | null
+  metaClicks?: number | null
+  metaImpressions?: number | null
+  metaAddsToCart?: number | null
+  metaContentViews?: number | null
+  notes?: string | null
+}
+
+export interface ShopifyFinancialsEntry extends Required<ShopifyFinancialsInput> {
+  id: number
+  /** 'manual' (typed in) or the import source ('sellerboard', 'meta_ads', 'generic') */
+  source: string
+  currency: Currency
+  importBatchId: number | null
+  updatedBy: string | null
+  updatedAt: string | null
+  /** Shopify Sales − every cost, when all eight inputs are present */
+  contributionProfit: number | null
+}
+
+/** GET /data-feeder/shopify-financials → */
+export interface ShopifyFinancialsResponse {
+  items: ShopifyFinancialsEntry[]
 }

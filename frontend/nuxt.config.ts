@@ -66,4 +66,20 @@ export default defineNuxtConfig({
   eslint: {
     config: { stylistic: false },
   },
+
+  // Production build for Hostinger shared hosting (no long-running Node process): a static SPA
+  // served by LiteSpeed from public_html. Build with `pnpm generate:hostinger` (see
+  // docs/deployment-hostinger.md). The token is a client-readable cookie, so nothing needs SSR.
+  $env: {
+    hostinger: {
+      ssr: false,
+      devtools: { enabled: false },
+      runtimeConfig: {
+        public: {
+          // NUXT_PUBLIC_API_BASE_URL still overrides this at build time
+          apiBaseUrl: 'https://analyticsapi.zonhack.com/api',
+        },
+      },
+    },
+  },
 })

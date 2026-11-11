@@ -5,6 +5,7 @@ import { APP_CONFIG } from '~/config/app'
 const ui = useUiStore()
 const filters = useFiltersStore()
 const periodLabel = usePeriodLabel()
+const route = useRoute()
 
 // Bootstrap: clients, data freshness and the anchor date for period presets
 const { data: meta } = await useAppMeta()
@@ -24,8 +25,18 @@ watch(
   { immediate: true },
 )
 
+// A new workspace has no clients yet: every report needs one, so point to Settings › Clients
+// instead of letting each page fail with "You don't have access to this data"
+const canAddClients = useCan('settings.clients')
+const noClients = computed(() => !!meta.value && ui.clients.length === 0)
+// The router's current route, not useRoute(): in a layout that only updates once the new page
+// has rendered, and the onboarding card replaces the page, so it would never switch back
+const router = useRouter()
+const showOnboarding = computed(
+  () => noClients.value && !router.currentRoute.value.path.startsWith('/settings'),
+)
+
 // The panel body is the scroll container, so the router's scroll-to-top never reaches it
-const route = useRoute()
 watch(
   () => route.path,
   () =>
@@ -108,7 +119,25 @@ watch(
               {{ periodLabel }} · printed {{ formatDate(new Date(), 'MMM D, YYYY h:mm A') }}
             </p>
           </ClientOnly>
-          <PresentModeShell>
+          <SectionCard v-if="showOnboarding">
+            <EmptyState
+              icon="i-lucide-building-2"
+              title="No clients yet"
+              :description="
+                canAddClients
+                  ? 'Reports are per client. Add your first client and its Amazon seller IDs, then import its exports in Data Feeder.'
+                  : 'You have not been given access to any client yet. Ask an admin to assign you one in Settings › Users.'
+              "
+            >
+              <UButton
+                v-if="canAddClients"
+                to="/settings?tab=clients"
+                icon="i-lucide-plus"
+                label="Add your first client"
+              />
+            </EmptyState>
+          </SectionCard>
+          <PresentModeShell v-else>
             <slot />
           </PresentModeShell>
         </main>

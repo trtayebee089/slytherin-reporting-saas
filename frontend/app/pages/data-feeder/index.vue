@@ -5,6 +5,7 @@ const ui = useUiStore()
 const { data: history } = useImportHistory({ page: 1 })
 const { data: unconfigured } = useCogs({ status: 'unconfigured' })
 const { data: fees } = useFees()
+const { data: shopify } = useShopifyFinancials()
 
 const sections = computed(() => [
   {
@@ -12,7 +13,7 @@ const sections = computed(() => [
     icon: 'i-lucide-file-up',
     title: 'Import Data',
     description:
-      'Upload Sellerboard, Scale Insights or other CSV/XLSX exports, map columns, review and confirm.',
+      'Upload Scale Insights, Sellerboard, Shopify, Meta Ads or other CSV/XLSX exports, map columns, review and confirm.',
     stat: history.value ? `${plural(history.value.total, 'import')} so far` : null,
   },
   {
@@ -32,6 +33,16 @@ const sections = computed(() => [
     description:
       'Record fees an export does not include (storage, AWD, inbound placement…). Every change is versioned.',
     stat: fees.value ? `${plural(fees.value.total, 'entry', 'entries')} in this period` : null,
+  },
+  {
+    to: '/data-feeder/shopify',
+    icon: 'i-lucide-shopping-bag',
+    title: 'Shopify Financials',
+    description:
+      'Shopify Sales and store costs per period (Sellerboard, Meta and Google Ads). Feeds Contribution Profit on the Overview.',
+    stat: shopify.value?.items[0]
+      ? `Latest: ${formatPeriod(shopify.value.items[0].periodStart, shopify.value.items[0].periodEnd)}`
+      : null,
   },
   {
     to: '/data-feeder/history',

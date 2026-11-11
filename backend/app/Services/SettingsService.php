@@ -28,14 +28,14 @@ class SettingsService
     ];
 
     /** GET /settings → SettingsResponse */
-    public function get(Client $client, User $user): array
+    public function get(?Client $client, User $user): array
     {
         return [
             'profile' => (new UserProfileResource($user))->resolve(),
             'users' => TeamMemberResource::collection($this->manageableUsers($user))->resolve(),
             'clients' => ClientResource::collection($user->accessibleClientList())->resolve(),
-            'connections' => $this->connections($client),
-            'goals' => $this->goals($client),
+            'connections' => $client ? $this->connections($client) : [],
+            'goals' => $client ? $this->goals($client) : [],
             'notifications' => $user->notificationPrefs(),
         ];
     }

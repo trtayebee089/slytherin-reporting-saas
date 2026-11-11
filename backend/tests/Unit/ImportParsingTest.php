@@ -42,6 +42,9 @@ class ImportParsingTest extends TestCase
         $this->assertSame('2026-03-15', ValueParser::date('2026-03-15'));
         $this->assertSame('2026-03-15', ValueParser::date('2026-03-15 00:00:00'));
         $this->assertSame('2026-03-15', ValueParser::date('15.03.2026'));
+        // Excel day numbers (date formatting lost)
+        $this->assertSame('2026-10-08', ValueParser::date(46303));
+        $this->assertSame('2026-10-08', ValueParser::date(46303.0));
         $this->assertSame('2026-03-15', ValueParser::date(new DateTimeImmutable('2026-03-15 10:00')));
         $this->assertSame('2026-04-03', ValueParser::date('04/03/2026', 'm/d/Y'));
         $this->assertSame('2026-03-04', ValueParser::date('04/03/2026', 'd/m/Y'));

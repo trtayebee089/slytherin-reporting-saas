@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\Role;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\ClientScopedRequest;
 use App\Http\Requests\CreateClientRequest;
 use App\Http\Requests\InviteUserRequest;
 use App\Http\Requests\NotificationPrefsRequest;
@@ -17,6 +16,7 @@ use App\Http\Resources\TeamMemberResource;
 use App\Http\Resources\UserProfileResource;
 use App\Models\User;
 use App\Services\SettingsService;
+use App\Support\Tenancy\ClientAccess;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,9 +27,16 @@ use Illuminate\Validation\ValidationException;
 class SettingsController extends Controller
 {
     /** GET /settings?client */
-    public function index(ClientScopedRequest $request, SettingsService $service): JsonResponse
+    public function index(Request $request, SettingsService $service): JsonResponse
     {
-        return response()->json($service->get($request->client(), $request->user()));
+        // A brand-new workspace has no clients yet: Settings must still open so an admin can add
+        // the first one (connections and goals are per client, so they are empty until then).
+        $user = $request->user();
+        $client = $user->accessibleClients()->exists()
+            ? app(ClientAccess::class)->resolve($user, (string) $request->query('client'))
+            : null;
+
+        return response()->json($service->get($client, $user));
     }
 
     /** PUT /settings/profile → UserProfile (any signed-in user, own profile only) */

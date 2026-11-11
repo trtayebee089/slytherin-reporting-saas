@@ -26,7 +26,7 @@ class PeriodTest extends TestCase
     {
         $r = new DateRange('2026-10-08', '2026-10-21');
         $this->assertEquals(new DateRange('2026-09-24', '2026-10-07'), Period::comparison($r, 'previous', 'biweek'));
-        $this->assertEquals(new DateRange('2025-10-09', '2025-10-22'), Period::comparison($r, 'last_year', 'biweek'));
+        $this->assertEquals(new DateRange('2025-10-08', '2025-10-21'), Period::comparison($r, 'last_year', 'biweek'));
         $this->assertNull(Period::comparison($r, 'none'));
 
         $m = new DateRange('2026-03-01', '2026-03-31');
