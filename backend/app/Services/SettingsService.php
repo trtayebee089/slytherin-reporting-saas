@@ -182,11 +182,15 @@ class SettingsService
         });
     }
 
-    /** PATCH /settings/clients/:id: name, timezone and seller IDs (marketplaces stay as created) */
+    /** PATCH /settings/clients/:id: name, timezone, added marketplaces and seller IDs (marketplaces are never removed) */
     public function updateClient(Client $client, array $data): Client
     {
         DB::transaction(function () use ($client, $data) {
             $client->update(array_intersect_key($data, array_flip(['name', 'timezone'])));
+            $existing = $client->marketplaces()->pluck('marketplace')->all();
+            foreach (array_diff(array_unique($data['addMarketplaces'] ?? []), $existing) as $mp) {
+                $client->marketplaces()->create(['marketplace' => $mp, 'seller_id' => null]);
+            }
             foreach ($data['sellerIds'] ?? [] as $mp => $sellerId) {
                 $row = $client->marketplaces()->where('marketplace', $mp)->first();
                 if (! $row) {

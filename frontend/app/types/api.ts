@@ -1070,6 +1070,8 @@ export interface CreateClientRequest {
 export interface UpdateClientRequest {
   name?: string
   timezone?: string
+  /** Marketplaces to add to the client (existing ones are never removed) */
+  addMarketplaces?: MarketplaceCode[]
   sellerIds?: Partial<Record<MarketplaceCode, string | null>>
 }
 

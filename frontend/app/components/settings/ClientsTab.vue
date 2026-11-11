@@ -23,25 +23,45 @@ function sellerIdsFor(mps: MarketplaceCode[], ids: Partial<Record<MarketplaceCod
   return Object.fromEntries(mps.map((m) => [m, ids[m]?.trim() || null]))
 }
 
-// Inline seller ID editing on a client card
+// Inline editing on a client card: add marketplaces and set seller IDs. Marketplaces already on
+// the client cannot be removed here (their imported data would be orphaned).
 const editing = ref<string | null>(null)
 const draft = ref<Partial<Record<MarketplaceCode, string>>>({})
+const adding = ref<MarketplaceCode[]>([])
 const editErrors = ref<Record<string, string>>({})
 const savingIds = ref(false)
 
 function startEdit(c: Client) {
   editing.value = c.id
   editErrors.value = {}
+  adding.value = []
   draft.value = Object.fromEntries(c.marketplaces.map((m) => [m, c.sellerIds?.[m] ?? '']))
+}
+
+const editMarketplaces = (c: Client) => [...c.marketplaces, ...adding.value]
+
+function toggleAdd(code: MarketplaceCode, on: boolean | 'indeterminate') {
+  adding.value =
+    on === true ? [...new Set([...adding.value, code])] : adding.value.filter((m) => m !== code)
 }
 
 async function saveIds(c: Client) {
   savingIds.value = true
   editErrors.value = {}
+  const added = [...adding.value]
   try {
-    await updateClient(c.id, { sellerIds: sellerIdsFor(c.marketplaces, draft.value) })
+    await updateClient(c.id, {
+      ...(added.length ? { addMarketplaces: added } : {}),
+      sellerIds: sellerIdsFor(editMarketplaces(c), draft.value),
+    })
     await refreshNuxtData('app-meta')
-    toast.add({ title: `Seller IDs saved for ${c.name}`, color: 'success', icon: 'i-lucide-check' })
+    toast.add({
+      title: added.length
+        ? `${added.join(', ')} added to ${c.name}`
+        : `Seller IDs saved for ${c.name}`,
+      color: 'success',
+      icon: 'i-lucide-check',
+    })
     editing.value = null
     emit('changed')
   } catch (e) {
@@ -146,7 +166,25 @@ async function add() {
           </dl>
           <form v-else class="flex flex-col gap-2" @submit.prevent="saveIds(c)">
             <UFormField
-              v-for="m in c.marketplaces"
+              label="Marketplaces"
+              help="Tick a marketplace to add it. Existing ones can't be removed."
+              :error="editErrors.addMarketplaces"
+              size="sm"
+            >
+              <div class="grid grid-cols-2 gap-1.5">
+                <UCheckbox
+                  v-for="m in MARKETPLACES"
+                  :key="m.code"
+                  size="sm"
+                  :model-value="editMarketplaces(c).includes(m.code)"
+                  :disabled="c.marketplaces.includes(m.code)"
+                  :label="`${m.code} · ${m.name}`"
+                  @update:model-value="(v) => toggleAdd(m.code, v)"
+                />
+              </div>
+            </UFormField>
+            <UFormField
+              v-for="m in editMarketplaces(c)"
               :key="m"
               :label="`Seller ID · ${m}`"
               :error="editErrors[`sellerIds.${m}`]"
@@ -177,7 +215,7 @@ async function add() {
               color="neutral"
               variant="outline"
               icon="i-lucide-pencil"
-              label="Edit seller IDs"
+              label="Edit client"
               @click="startEdit(c)"
             />
             <UButton

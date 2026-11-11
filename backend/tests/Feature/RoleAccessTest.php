@@ -98,6 +98,13 @@ class RoleAccessTest extends ApiTestCase
             ->assertStatus(422)->assertJsonValidationErrors(['sellerIds.CA']);
         $this->as($admin)->patchJson('/api/settings/clients/nobody', ['name' => 'X Y'])->assertNotFound();
 
+        // Marketplaces can be added when editing, with their seller ID in the same request
+        $this->as($admin)->patchJson('/api/settings/clients/wavesrx', ['addMarketplaces' => ['CA', 'US'], 'sellerIds' => ['CA' => 'A1B2C3D4E5F6G7']])
+            ->assertOk()->assertJsonPath('marketplaces', ['US', 'UK', 'CA'])->assertJsonPath('sellerIds.CA', 'A1B2C3D4E5F6G7');
+        $this->as($admin)->patchJson('/api/settings/clients/wavesrx', ['addMarketplaces' => ['XX']])
+            ->assertStatus(422)->assertJsonValidationErrors(['addMarketplaces.0']);
+        $this->as($lead)->patchJson('/api/settings/clients/wavesrx', ['addMarketplaces' => ['AU']])->assertForbidden();
+
         // Seller IDs show wherever the client does; only admins change them
         $this->as($admin)->getJson('/api/meta')->assertOk()->assertJsonPath('clients.0.sellerIds.UK', 'A9Z8Y7X6W5V4U3');
         $this->as($lead)->patchJson('/api/settings/clients/wavesrx', ['sellerIds' => ['US' => 'A1B2C3D4E5F6G7']])->assertForbidden();
