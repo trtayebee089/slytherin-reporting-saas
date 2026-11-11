@@ -2,12 +2,12 @@
 import type { Client, MarketplaceCode } from '~/types/api'
 import { MARKETPLACES } from '~/config/app'
 
-defineProps<{ clients: Client[] }>()
+const props = defineProps<{ clients: Client[] }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const toast = useToast()
 const filters = useFiltersStore()
-const { createClient, updateClient } = useSettingsActions()
+const { createClient, updateClient, deleteClient } = useSettingsActions()
 
 const form = reactive({
   name: '',
@@ -68,9 +68,44 @@ async function saveIds(c: Client) {
     const { message, fields } = apiError(e)
     editErrors.value = fields
     if (!Object.keys(fields).length)
-      toast.add({ title: 'Seller IDs not saved', description: message, color: 'error' })
+      toast.add({ title: 'Client not saved', description: message, color: 'error' })
   } finally {
     savingIds.value = false
+  }
+}
+
+// Delete: the client's name must be typed back. Removes every import and report for the client.
+const deletingId = ref<string | null>(null)
+const deleteConfirm = ref('')
+const deleteError = ref('')
+const deleteBusy = ref(false)
+
+function startDelete(c: Client) {
+  editing.value = null
+  deletingId.value = c.id
+  deleteConfirm.value = ''
+  deleteError.value = ''
+}
+
+async function confirmDelete(c: Client) {
+  deleteBusy.value = true
+  deleteError.value = ''
+  try {
+    await deleteClient(c.id, deleteConfirm.value.trim())
+    // The deleted client may be the active one: move to another before the meta refresh
+    if (filters.client === c.id) {
+      const next = props.clients.find((x) => x.id !== c.id)
+      if (next) filters.setClient(next.id)
+    }
+    await refreshNuxtData('app-meta')
+    toast.add({ title: `${c.name} deleted`, color: 'success', icon: 'i-lucide-trash-2' })
+    deletingId.value = null
+    emit('changed')
+  } catch (e) {
+    const { message, fields } = apiError(e)
+    deleteError.value = fields.confirm ?? message
+  } finally {
+    deleteBusy.value = false
   }
 }
 const TIMEZONES = [
@@ -226,7 +261,46 @@ async function add() {
               label="Switch to client"
               @click="filters.setClient(c.id)"
             />
+            <UButton
+              v-if="editing !== c.id && deletingId !== c.id"
+              size="xs"
+              color="error"
+              variant="ghost"
+              icon="i-lucide-trash-2"
+              label="Delete"
+              @click="startDelete(c)"
+            />
           </div>
+          <form
+            v-if="deletingId === c.id"
+            class="flex flex-col gap-2 rounded-md bg-error/5 p-3 ring ring-error/30"
+            @submit.prevent="confirmDelete(c)"
+          >
+            <p class="text-xs text-default">
+              This permanently deletes <strong>{{ c.name }}</strong> with all its imports, reports,
+              reviews, goals and notes. It can't be undone.
+            </p>
+            <UFormField :label="`Type ${c.name} to confirm`" :error="deleteError" size="sm">
+              <UInput v-model="deleteConfirm" :placeholder="c.name" class="w-full" size="sm" />
+            </UFormField>
+            <div class="flex gap-2">
+              <UButton
+                type="submit"
+                size="xs"
+                color="error"
+                label="Delete permanently"
+                :loading="deleteBusy"
+                :disabled="deleteConfirm.trim() !== c.name"
+              />
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                label="Cancel"
+                @click="deletingId = null"
+              />
+            </div>
+          </form>
         </li>
       </ul>
     </SectionCard>

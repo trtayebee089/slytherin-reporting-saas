@@ -29,6 +29,9 @@ export function useSettingsActions() {
     createClient: (req: CreateClientRequest) => api.post<Client>('/settings/clients', req),
     updateClient: (id: string, req: UpdateClientRequest) =>
       api.patch<Client>(`/settings/clients/${id}`, req),
+    /** Permanent: `confirm` must be the client's name */
+    deleteClient: (id: string, confirm: string) =>
+      api.delete<{ ok: true }>(`/settings/clients/${id}`, { confirm }),
     reconnect: (id: DataConnection['id']) =>
       api.post<DataConnection>(`/settings/connections/${id}/reconnect`),
     saveGoals: (goals: MonthlyGoal[]) =>

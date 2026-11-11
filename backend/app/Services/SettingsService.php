@@ -14,7 +14,9 @@ use App\Models\DataConnection;
 use App\Models\MonthlyGoal;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use App\Services\DataFeeder\AuditLogger;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -180,6 +182,26 @@ class SettingsService
 
             return $client->load('marketplaces');
         });
+    }
+
+    /**
+     * DELETE /settings/clients/:id: the client and all its data. Imported facts are removed first
+     * (they hold their import batch with ON DELETE RESTRICT); every other table cascades from
+     * clients. Uploaded files are removed after the transaction commits.
+     */
+    public function deleteClient(Client $client, User $by): void
+    {
+        $id = $client->id;
+        $before = ['slug' => $client->slug, 'name' => $client->name, 'marketplaces' => $client->marketplaceCodes()];
+        DB::transaction(function () use ($client, $id) {
+            foreach (['marketplace_daily_metrics', 'marketplace_period_metrics', 'daily_product_metrics', 'daily_unattributed_ad_metrics', 'shopify_daily_metrics', 'shopify_period_costs'] as $table) {
+                DB::table($table)->where('client_id', $id)->delete();
+            }
+            $client->delete();
+        });
+        Storage::disk('local')->deleteDirectory("imports/$id");
+        // Kept without a client (the client's own audit trail is deleted with it)
+        app(AuditLogger::class)->log(null, $by, 'client.deleted', 'client', $id, $before, null);
     }
 
     /** PATCH /settings/clients/:id: name, timezone, added marketplaces and seller IDs (marketplaces are never removed) */

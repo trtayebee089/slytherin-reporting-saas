@@ -105,6 +105,24 @@ class SettingsController extends Controller
     }
 
     /**
+     * DELETE /settings/clients/:id { confirm: "<client name>" } → { ok: true }
+     * Permanently deletes the client and everything imported or written for it. The client's
+     * name must be typed back to confirm.
+     */
+    public function deleteClient(Request $request, SettingsService $service, string $id): JsonResponse
+    {
+        $client = $request->user()->accessibleClientList()->firstWhere('slug', $id);
+        abort_if(! $client, 404, 'Client not found.');
+        $confirm = $request->validate(['confirm' => ['required', 'string', 'max:120']])['confirm'];
+        if (trim($confirm) !== $client->name) {
+            throw ValidationException::withMessages(['confirm' => "Type the client name exactly (\"{$client->name}\") to confirm."]);
+        }
+        $service->deleteClient($client, $request->user());
+
+        return response()->json(['ok' => true]);
+    }
+
+    /**
      * POST /settings/connections/:id/reconnect → DataConnection
      * Blocked: reconnecting needs the provider OAuth apps (SP-API, Ads, ClickUp, Google), whose
      * credentials do not exist yet. Answering 501 is honest; faking "connected" would not be.

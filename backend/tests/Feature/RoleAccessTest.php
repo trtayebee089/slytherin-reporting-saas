@@ -105,6 +105,15 @@ class RoleAccessTest extends ApiTestCase
             ->assertStatus(422)->assertJsonValidationErrors(['addMarketplaces.0']);
         $this->as($lead)->patchJson('/api/settings/clients/wavesrx', ['addMarketplaces' => ['AU']])->assertForbidden();
 
+        // Deleting needs the client's name typed back, and removes its imported data too
+        $other = $this->as($admin)->postJson('/api/settings/clients', ['name' => 'Gone Soon', 'marketplaces' => ['US'], 'timezone' => 'UTC'])->assertCreated()->json('id');
+        $this->as($lead)->deleteJson("/api/settings/clients/$other", ['confirm' => 'Gone Soon'])->assertForbidden();
+        $this->as($admin)->deleteJson("/api/settings/clients/$other", ['confirm' => 'gone soon'])->assertStatus(422)->assertJsonValidationErrors(['confirm']);
+        $this->as($admin)->deleteJson("/api/settings/clients/$other", ['confirm' => 'Gone Soon'])->assertOk();
+        $this->assertDatabaseMissing('clients', ['slug' => $other]);
+        $this->assertDatabaseHas('audit_events', ['event' => 'client.deleted', 'client_id' => null]);
+        $this->as($admin)->deleteJson("/api/settings/clients/$other", ['confirm' => 'Gone Soon'])->assertNotFound();
+
         // Seller IDs show wherever the client does; only admins change them
         $this->as($admin)->getJson('/api/meta')->assertOk()->assertJsonPath('clients.0.sellerIds.UK', 'A9Z8Y7X6W5V4U3');
         $this->as($lead)->patchJson('/api/settings/clients/wavesrx', ['sellerIds' => ['US' => 'A1B2C3D4E5F6G7']])->assertForbidden();
