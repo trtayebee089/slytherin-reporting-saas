@@ -8,6 +8,10 @@ const toast = useToast()
 const ui = useUiStore()
 const filters = useFiltersStore()
 const canEdit = useCan('feeder.cogs')
+
+/** Imported costs without a date are stored from 2000-01-01: they apply to all dates */
+const sinceLabel = (date: string, word = 'since') =>
+  date <= '2000-01-01' ? 'all dates' : `${word} ${formatDate(date, 'MMM D, YYYY')}`
 const actions = useDataFeederActions()
 
 const search = ref('')
@@ -226,7 +230,7 @@ const money = (v: number | null, c: string | null) =>
                       >{{ money(c.unitCost, c.currency) }}</span
                     >
                     <span v-if="c.effectiveFrom" class="text-xs text-dimmed">
-                      since {{ formatDate(c.effectiveFrom, 'MMM D, YYYY')
+                      {{ sinceLabel(c.effectiveFrom)
                       }}{{ c.appliesFrom === 'default' ? ' · default' : '' }}
                     </span>
                   </li>
@@ -366,8 +370,8 @@ const money = (v: number | null, c: string | null) =>
               <div class="flex items-center gap-2">
                 <span class="font-medium num">{{ money(e.unitCost, e.currency) }}</span>
                 <span class="text-sm text-muted"
-                  >{{ e.marketplace ?? 'All marketplaces' }} · from
-                  {{ formatDate(e.effectiveFrom, 'MMM D, YYYY') }}</span
+                  >{{ e.marketplace ?? 'All marketplaces' }} ·
+                  {{ sinceLabel(e.effectiveFrom, 'from') }}</span
                 >
                 <UBadge
                   v-if="!e.active"

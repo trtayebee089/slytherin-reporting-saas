@@ -121,6 +121,21 @@ class DataFeederCostsAndFeesTest extends ApiTestCase
         $this->assertSame((string) $id, $entries[0]['importBatchId']);
     }
 
+    public function test_cogs_import_without_an_effective_date_applies_to_all_dates(): void
+    {
+        // ASIN + COGs only, as many cost sheets are kept
+        $csv = "ASIN,COGs\n{$this->cat['a']->asin},7.25\n";
+        $res = $this->as($this->lead)->post('/api/data-feeder/imports?client=acme', ['importType' => 'product_costs', 'source' => 'generic', 'file' => $this->csvFile($csv, 'cogs-undated.csv')])->assertCreated();
+        $id = $res->json('id');
+        $p = $this->as($this->lead)->postJson("/api/data-feeder/imports/$id/preview?client=acme", [])->assertOk()
+            ->assertJsonPath('counts.valid', 1)->assertJsonPath('counts.rejected', 0);
+        $this->as($this->lead)->postJson("/api/data-feeder/imports/$id/confirm?client=acme", ['previewHash' => $p->json('previewHash')])->assertOk()->assertJsonPath('counts.imported', 1);
+
+        $entries = $this->as($this->lead)->getJson("/api/data-feeder/cogs/{$this->cat['a']->asin}?client=acme")->json('entries');
+        $this->assertSame('2000-01-01', $entries[0]['effectiveFrom']);
+        $this->assertEquals(7.25, $entries[0]['unitCost']);
+    }
+
     private function fee(array $body = [], string $method = 'POST', string $url = '/api/data-feeder/fees?client=acme', ?User $as = null)
     {
         return $this->as($as ?? $this->lead)->json($method, $url, $body + [

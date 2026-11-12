@@ -163,8 +163,9 @@ are not implemented yet; each upload proposes a mapping from the known header na
 
 ### Product COGS import (`product_costs`)
 
-Columns: ASIN or SKU (one required), Marketplace (blank = default for all), Unit Cost,
-Currency, Effective From, optional Supplier Cost, Notes, Reference. Imported costs follow the
+Columns: ASIN or SKU (one required), Unit Cost (required), Marketplace (blank = default for all),
+Currency, Effective From (blank or no column = the cost applies to all dates; stored from
+2000-01-01), optional Supplier Cost, Notes, Reference. Imported costs follow the
 same rules as manual ones (below); an existing cost with the same product, marketplace and date
 is reported as identical or conflict, **never overwritten**.
 

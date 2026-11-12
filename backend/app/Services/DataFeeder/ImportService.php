@@ -746,17 +746,26 @@ class ImportService
                 if (bccomp((string) $v['unit_cost'], '0', 4) === 0) {
                     $warnings[] = 'Unit cost is 0';
                 }
+                // No effective date: the cost applies to every date (the earliest date costs accept)
+                $from = $v['effective_from'] ?? null;
+                if ($from === null) {
+                    $from = self::COST_FROM_START;
+                    $warnings[] = 'No effective date: applies to all dates';
+                }
                 $record = [
                     'product_id' => $product->id, 'asin' => $product->asin, 'marketplace' => $marketplace, 'currency' => $currency,
-                    'unit_cost' => $v['unit_cost'], 'supplier_cost' => $v['supplier_cost'] ?? null, 'effective_from' => $v['effective_from'],
+                    'unit_cost' => $v['unit_cost'], 'supplier_cost' => $v['supplier_cost'] ?? null, 'effective_from' => $from,
                     'notes' => $v['notes'] ?? null, 'reference' => $v['reference'] ?? null,
                 ];
 
-                return [ProductCost::activeKey($product->id, $marketplace, $v['effective_from']), $record, $warnings];
+                return [ProductCost::activeKey($product->id, $marketplace, $from), $record, $warnings];
         }
     }
 
     /** daily_product_metrics column => product_daily_metrics import field */
+    /** Effective date of an imported cost with no date: it covers every report period */
+    public const COST_FROM_START = '2000-01-01';
+
     private const PRODUCT_FACTS = [
         'sales' => 'sales', 'units' => 'units', 'orders' => 'orders', 'organic_orders' => 'organic_orders', 'organic_units' => 'organic_units',
         'sessions' => 'sessions', 'refund_units' => 'refund_units', 'refunds' => 'refund_cost', 'promotion_value' => 'promotion_value',

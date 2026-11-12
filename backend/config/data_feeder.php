@@ -222,7 +222,8 @@ return [
                 'marketplace' => ['type' => 'dashboard_marketplace', 'required' => false, 'label' => 'Marketplace (blank = all)', 'aliases' => ['Marketplace', 'Market']],
                 'unit_cost' => $money + ['required' => true, 'label' => 'Unit cost', 'aliases' => ['Unit Cost', 'COGS', 'Cost of Goods', 'Cost']],
                 'currency' => ['type' => 'currency', 'required' => false, 'label' => 'Currency', 'aliases' => ['Currency']],
-                'effective_from' => ['type' => 'date', 'required' => true, 'label' => 'Effective from', 'aliases' => ['Effective From', 'Effective Date', 'From']],
+                // Optional: a row without a date is the product's cost for all dates (stored from 2000-01-01)
+                'effective_from' => ['type' => 'date', 'required' => false, 'label' => 'Effective from (blank = all dates)', 'aliases' => ['Effective From', 'Effective Date', 'From']],
                 'supplier_cost' => $money + ['required' => false, 'label' => 'Supplier cost', 'aliases' => ['Supplier Cost']],
                 'notes' => ['type' => 'text', 'required' => false, 'label' => 'Notes', 'aliases' => ['Notes', 'Note']],
                 'reference' => ['type' => 'text', 'required' => false, 'label' => 'Reference', 'aliases' => ['Reference', 'PO', 'Invoice']],
