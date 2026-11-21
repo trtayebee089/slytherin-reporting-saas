@@ -21,6 +21,8 @@ export interface DataColumn<T> {
   width?: string
   /** Custom CSV value; defaults to the raw value */
   csv?: (row: T) => string | number | null
+  /** false: left out of CSV exports (e.g. a row-actions column) */
+  exportable?: boolean
   /** Short explanation shown as a header tooltip */
   help?: string
 }

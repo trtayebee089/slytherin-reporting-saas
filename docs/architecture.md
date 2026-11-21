@@ -88,9 +88,9 @@ that is a convenience, not security.
 | Role          | Pages (from the UI map)                                                       | Writes allowed                                                                                                                                        |
 | ------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Admin         | everything                                                                    | everything; sees all clients; the only role that edits agency-wide alert rules (`alerts.rules`)                                                       |
-| Team lead     | everything except creating clients                                            | alerts, reviews (edit and approve), workspace, notes, goals, users of their clients, Data Feeder (confirm imports, COGS, fees), connections (blocked) |
-| Analyst       | everything except Settings › Users, Clients and Goals                         | alerts, review edits (no approval), workspace, notes, Data Feeder uploads and previews (not confirm, COGS or fees)                                    |
-| Client viewer | Overview, Reviews, Sales, Ads, Products, Launches, Ops, Forecast, Alerts, Ask | own profile and notification preferences only                                                                                                         |
+| Team lead     | everything except creating clients                                            | alerts, reviews (edit and approve), workspace, notes, goals, targets, users of their clients, Data Feeder (confirm imports, COGS, fees), connections (blocked) |
+| Analyst       | everything except Settings › Users, Clients and Goals                         | alerts, review edits (no approval), workspace, notes, targets, Data Feeder uploads and previews (not confirm, COGS or fees)                                    |
+| Client viewer | Overview, Reviews, Sales, Ads, Products, Launches, Target Planner (read-only, no net profit), Ops, Forecast, Alerts, Ask | own profile and notification preferences only                                                                                                         |
 
 Client viewers have no Data Feeder access (costs and fees are internal).
 
@@ -139,6 +139,8 @@ clients ─┬─ client_marketplaces
          │       └─ ad_campaign_products     ad_target_daily_metrics, ad_search_term_daily_metrics
          ├─ fba_capacity, inbound_shipments, account_health_snapshots
          ├─ monthly_goals
+         ├─ target_plans ─┬─ target_periods ── target_values
+         │                └─ target_changes (append-only audit), target_notes
          ├─ alerts (fingerprint, owner_id → users) ── alert_rules (agency-wide)
          ├─ review_documents ─ review_sections ─┬─ review_section_versions
          │                                       └─ review_comments (threaded)
@@ -200,6 +202,96 @@ from data or leaves it empty:
 Errors from the API use the h3 shape, `{ statusCode, statusMessage, message, errors? }`,
 and the HTTP reason phrase carries the message, which `friendlyError()` shows. A 401 still signs
 the user out.
+
+## Target Planner
+
+Monthly targets per client and marketplace scope (a marketplace or `ALL`), split into performance
+periods and tracked against actual reporting data. Page: `/targets` (sidebar › Performance ›
+Target Planner); API: `/targets/*` ([api-contract.md](api-contract.md)).
+
+```
+TargetController ─► TargetPlanService (plans, values, history; DB transactions)
+                 └► TargetPerformanceService ─► MetricsRepository::byDay (live actuals)
+                                              └► Support/Targets/Pacing + PeriodSchedule (pure math)
+```
+
+**Tables.** `target_plans` (client, marketplace, year, month, currency, `period_end_days`, notes,
+created/updated by; unique client + marketplace + year + month) · `target_periods` (plan, number,
+start, end; unique plan + number) · `target_values` (plan, period, metric, `DECIMAL(18,4)` value,
+created/updated by; unique period + metric) · `target_changes` (append-only: action, period,
+metric, old value, new value, reason, user, time) · `target_notes`. Targets never touch the fact
+tables, so editing a target cannot change an actual. Every write runs in one transaction (updates
+lock the plan row); the unique keys stop duplicate plans and values.
+
+**Periods.** `config/targets.php › period_end_days` (default `[10, 20]`) gives 1–10, 11–20,
+21–end: 10/10/10 for 30 days, 10/10/11 for 31, 10/10/8 or 10/10/9 in February. A plan stores its
+own boundaries when it is created (the API accepts custom `periodEndDays`), so changing the
+default never rewrites existing plans. Changing the boundaries of an existing plan is not
+supported.
+
+**Metrics** (`App\Enums\TargetMetric`, using `Support\Reporting\Facts`): sales, units, orders,
+ad spend and ad sales are sums of the facts; ACOS = ad spend ÷ ad sales; TACoS = ad spend ÷
+sales; net profit = the Profit page's contribution margin (sales − referral − FBA − storage − ad
+spend − refunds − COGS). Seeing or planning net profit needs `profit.view`.
+
+**Actuals.** `MetricsRepository::byDay` over the elapsed days of the month, with the reporting
+engine's rules: imported marketplace totals when the client has any (one source per market and
+day, by priority), otherwise per-ASIN facts, never both; `ALL` sums the client's marketplaces in
+USD at the fixed rates when there are several. Actuals are read on every request, so a Data
+Feeder import shows up immediately.
+
+**Elapsed days.** `asOf` = the earlier of yesterday in the client's timezone (`clients.timezone`;
+today is still in progress) and the last day with data across the selected marketplaces. Elapsed
+days of a period = days from its start to `min(end, asOf)`. Future days and days not yet imported
+are never elapsed; a period the calendar has reached without any data is `awaiting_data`.
+
+**Formulas** (`Support\Targets\Pacing`, mirrored in `frontend/shared/utils/targets.ts` with the
+same test vectors on both sides). Achievements are fractions (1.2 = 120 %).
+
+| Figure                | Additive metrics                                                                       |
+| --------------------- | -------------------------------------------------------------------------------------- |
+| Achievement           | actual to date ÷ target                                                                |
+| Remaining             | max(target − actual, 0)                                                                |
+| Required daily        | remaining ÷ remaining days (null when none remain)                                     |
+| Current daily average | actual ÷ elapsed days (null before the first elapsed day)                              |
+| Projected final       | current daily average × total days                                                     |
+| Projected achievement | projected ÷ target                                                                     |
+| Expected to date      | target × elapsed ÷ total days (month: Σ period target × period elapsed ÷ period days) |
+| Variance              | actual − expected to date                                                              |
+
+The monthly target is the sum of the period targets, only when every period has one. Zero
+targets give no percentages (no division by zero); negative targets (planned losses, net profit
+only) are simply met or missed.
+
+Ratios are recomputed from their summed numerator and denominator, never summed or averaged by
+day: actual = Σ ad spend ÷ Σ ad sales (or sales); variance = actual − target in ratio points;
+projected = the ratio to date; required ratio = (target × projected denominator − numerator to
+date) ÷ remaining projected denominator, floored at 0. The monthly ratio target is the period
+targets weighted by the denominator's period targets when they all exist, otherwise by period
+length.
+
+**Status** (thresholds in `config/targets.php`). Higher-is-better metrics compare the projected
+final with the target: ≥ 105 % ahead, ≥ 95 % on track, ≥ 70 % behind, else at risk; reaching the
+target, or a finished period at 100 %, is achieved. ACOS/TACoS compare the actual ratio with the
+ceiling: ≤ 95 % ahead, ≤ 100 % on track, ≤ 110 % behind. Ad spend is a budget: within ± 5 % of
+the target (projected) on track, ± 15 % behind, beyond that at risk (over- or under-spending).
+Periods and the month take the sales status when sales has a target, else the worst metric.
+Colors: green ahead/achieved, blue on track, amber behind, red at risk.
+
+**Permissions.** `targets.view` (admin, team lead, analyst, client viewer) and `targets.manage`
+(admin, team lead, analyst). Client viewers are read-only and never see net profit. Tenant
+isolation as everywhere: `?client=` is resolved by `ClientAccess` and plan ids are looked up
+inside that client.
+
+**Mock mode.** `NUXT_PUBLIC_TARGET_PLANNER_MOCK=true` serves the `/targets` calls from
+`frontend/app/utils/targetsMock.ts` (in-memory sample targets and actuals, same math and shapes,
+reset on reload). Sign-in, clients and every other page still use the API, because the app-wide
+mock was removed on 2 Nov.
+
+**Not included yet.** `ALL` plans are independent of per-marketplace plans (no automatic roll-up
+of targets); copying does not convert currencies; plans cannot be deleted; period boundaries of
+an existing plan cannot be edited; the Overview's goal pacing still uses Settings › Goals
+(`monthly_goals`), a separate, older feature.
 
 ## Data Feeder
 

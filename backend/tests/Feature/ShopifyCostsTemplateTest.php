@@ -6,9 +6,12 @@ use App\Enums\Role;
 use App\Models\Client;
 use App\Models\User;
 use App\Support\Import\ShopifyCostsTemplate;
+use App\Support\Reporting\DateRange;
+use App\Support\Reporting\ShopifyReport;
 use DateTimeInterface;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
 use OpenSpout\Reader\XLSX\Reader;
@@ -115,6 +118,38 @@ class ShopifyCostsTemplateTest extends ApiTestCase
         $this->assertSame(['2026-10-08', '2026-10-21'], [$saved['periodStart'], $saved['periodEnd']]);
         $this->assertEquals(-512.91, $saved['contributionProfit']);
         $this->assertEquals(52, $saved['metaAdOrders']);
+    }
+
+    /** Sellerboard-style sheets type costs as negative numbers; they must still lower profit (12 Nov 2026) */
+    public function test_negative_costs_are_read_as_amounts_spent(): void
+    {
+        $header = implode(',', array_map(fn ($h) => "\"$h\"", array_keys(ShopifyCostsTemplate::COLUMNS)));
+        $csv = "$header\n2026-10-08,2026-10-21,4069.35,0,-133.8,-748.18,-90.23,-498.48,-137.64,-1114.22,2456.41,42,801,56523,,";
+        [$up, $preview] = $this->import('template', $this->csvFile($csv, 'sellerboard-signs.csv'));
+        $preview->assertJsonPath('counts.valid', 1)->assertJsonPath('counts.rejected', 0);
+        $rows = $this->as($this->lead)->getJson("/api/data-feeder/imports/{$up->json('id')}/rows?client=acme")->assertOk();
+        $this->assertStringContainsString('Negative costs read as amounts spent', json_encode($rows->json()));
+        $this->as($this->lead)->postJson("/api/data-feeder/imports/{$up->json('id')}/confirm?client=acme", ['previewHash' => $preview->json('previewHash')])->assertOk();
+
+        $saved = collect($this->as($this->lead)->getJson('/api/data-feeder/shopify-financials?client=acme')->json('items'))->sole();
+        $this->assertEquals(133.8, $saved['paymentFees']);
+        $this->assertEquals(498.48, $saved['metaAdSpend']);
+        // 4,069.35 − 133.80 − 748.18 − 90.23 − 498.48 − 137.64 − 1,114.22
+        $this->assertEquals(1346.80, $saved['contributionProfit']);
+
+        $facts = ShopifyReport::facts($this->client->id, new DateRange('2026-10-08', '2026-10-21'));
+        $this->assertEqualsWithDelta(1346.80, ShopifyReport::value('contribution', $facts), 0.001);
+        $this->assertEqualsWithDelta(636.12, ShopifyReport::value('totalAdSpend', $facts), 0.001);
+        // A window the period does not fit inside shows nothing rather than a partial figure
+        $this->assertNull(ShopifyReport::value('contribution', ShopifyReport::facts($this->client->id, new DateRange('2026-10-08', '2026-10-14'))));
+
+        // Rows already stored with negative signs (imported before this fix) report the same way
+        DB::table('shopify_period_costs')->update(['payment_fees' => -133.8, 'meta_ad_spend' => -498.48]);
+        $this->assertEqualsWithDelta(1346.80, ShopifyReport::value('contribution', ShopifyReport::facts($this->client->id, new DateRange('2026-10-08', '2026-10-21'))), 0.001);
+
+        // Typed in as negatives on the Shopify Financials page: stored as amounts spent
+        $this->as($this->lead)->putJson('/api/data-feeder/shopify-financials?client=acme', ['periodStart' => '2026-09-24', 'periodEnd' => '2026-10-07', 'shopifySales' => 1000, 'paymentFees' => -50])
+            ->assertOk()->assertJsonPath('paymentFees', 50);
     }
 
     public function test_a_google_sheets_csv_download_imports_and_reimporting_replaces_the_period(): void

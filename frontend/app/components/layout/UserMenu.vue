@@ -13,8 +13,8 @@ const ROLE_COLORS: Record<Role, 'primary' | 'info' | 'success' | 'neutral'> = {
 }
 
 const initials = computed(() =>
-  (user.value?.name ?? '?')
-    .split(' ')
+  (user.value?.name?.trim() || user.value?.email || '?')
+    .split(/[ @]/)
     .map((w) => w[0])
     .join('')
     .slice(0, 2)
@@ -24,7 +24,9 @@ const initials = computed(() =>
 const items = computed<DropdownMenuItem[][]>(() => {
   const groups: DropdownMenuItem[][] = [[{ type: 'label', slot: 'account' }]]
 
-  const settings: DropdownMenuItem[] = []
+  const settings: DropdownMenuItem[] = [
+    { label: 'My profile', icon: 'i-lucide-user-cog', to: '/account' },
+  ]
   settings.push({
     label: 'Theme',
     icon: colorMode.value === 'dark' ? 'i-lucide-moon' : 'i-lucide-sun',

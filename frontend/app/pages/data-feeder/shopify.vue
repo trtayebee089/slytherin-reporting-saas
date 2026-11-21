@@ -146,6 +146,7 @@ const SOURCE_LABELS: Record<string, string> = {
   manual: 'Typed in',
   sellerboard: 'Sellerboard import',
   meta_ads: 'Meta Ads import',
+  meta_api: 'Meta API (auto-sync)',
   generic: 'File import',
 }
 const money = (v: number | null | undefined) =>

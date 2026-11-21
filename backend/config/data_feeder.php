@@ -126,6 +126,36 @@ return [
             'ignored' => ['PPC Data'],
         ],
 
+        /*
+        | Sellerboard "Orders" report: one row per order line (order number, date, ASIN, units,
+        | sales, promo, refunds, Amazon fees, COGS, net profit). Lines are added up per ASIN and day
+        | and merged into daily_product_metrics: only the columns this report knows are written, so
+        | ad and session figures from Scale Insights stay as they are (12 Nov 2026).
+        */
+        'product_order_lines' => [
+            'label' => 'Product orders (per order line)',
+            'table' => 'daily_product_metrics',
+            'period' => 'row_date',
+            'requires' => ['market'],
+            'fields' => [
+                'order_number' => ['type' => 'text', 'required' => true, 'label' => 'Order number', 'aliases' => ['Order number', 'Order Number', 'Amazon Order Id', 'Order ID']],
+                'order_date' => ['type' => 'date', 'required' => true, 'label' => 'Order date', 'aliases' => ['Order date', 'Order Date', 'Purchase Date']],
+                'asin' => ['type' => 'asin', 'required' => true, 'label' => 'ASIN', 'aliases' => ['ASIN']],
+                'sku' => ['type' => 'text', 'required' => false, 'label' => 'SKU', 'aliases' => ['SKU']],
+                'title' => ['type' => 'text', 'required' => false, 'label' => 'Product name', 'aliases' => ['Product', 'Product Name', 'Title']],
+                'units' => $int + ['required' => false, 'label' => 'Units', 'aliases' => ['Units', 'Quantity']],
+                'refund_units' => $int + ['required' => false, 'label' => 'Refunded units', 'aliases' => ['Refunds']],
+                'sales' => $money + ['required' => false, 'label' => 'Sales', 'aliases' => ['Sales']],
+                'promotion_value' => $money + ['required' => false, 'label' => 'Promo', 'aliases' => ['Promo', 'Promotion']],
+                // Sellerboard spells it with a Cyrillic "с" ("Refund сost")
+                'refund_cost' => $money + ['required' => false, 'label' => 'Refund cost', 'aliases' => ['Refund cost', 'Refund сost', 'Refund Cost']],
+                'amazon_fees' => $money + ['required' => false, 'label' => 'Amazon fees (referral + FBA)', 'aliases' => ['Amazon fees', 'Amazon Fees']],
+                'cost_of_goods' => $money + ['required' => false, 'label' => 'Cost of goods', 'aliases' => ['Cost of Goods', 'COGS']],
+                'profits' => $money + ['required' => false, 'label' => 'Net profit (as exported)', 'aliases' => ['Net profit', 'Net Profit']],
+            ],
+            'ignored' => ['Sellable Quota', 'Shipping', 'Gross profit', 'Expenses', 'Margin', 'ROI', 'Coupon', 'Comment'],
+        ],
+
         // Marketplace totals for an explicit period (Sellerboard country totals)
         'marketplace_period_metrics' => [
             'label' => 'Marketplace period totals',
@@ -260,7 +290,7 @@ return [
     'daily_source_priority' => ['scale_insights', 'generic'],
 
     // Shopify ads & costs: when two sources give the same field for the same period, the first wins
-    'shopify_cost_source_priority' => ['manual', 'template', 'sellerboard', 'meta_ads', 'generic'],
+    'shopify_cost_source_priority' => ['manual', 'template', 'sellerboard', 'meta_ads', 'meta_api', 'generic'],
 
     'sources' => [
         'scale_insights' => [
@@ -275,6 +305,12 @@ return [
             'types' => ['marketplace_period_metrics', 'product_costs', 'products', 'shopify_period_costs'],
             'header_markers' => ['Sales', 'Units'],
             'note' => 'Flat table: one row per marketplace (and optionally per period). The Sellerboard dashboard block layout must be flattened first; no native Sellerboard export sample has been provided.',
+        ],
+        'sellerboard_orders' => [
+            'label' => 'Sellerboard Orders report',
+            'types' => ['product_order_lines'],
+            'header_markers' => ['Order number', 'Order date', 'ASIN'],
+            'note' => 'Sellerboard › Orders, exported as CSV or XLSX (one row per order line, e.g. the bi-weekly report\'s "C.Profit" tab). Choose the marketplace. Lines are added up per ASIN and day; Units, Sales, Promo, Refunds, Refund cost, Amazon fees, Cost of Goods and Net profit are imported (costs as positive amounts). Ad spend and sessions stored from Scale Insights are kept. Re-importing replaces those columns for the days in the file.',
         ],
         'shopify' => [
             'label' => 'Shopify',

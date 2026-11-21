@@ -25,6 +25,7 @@ tar -czf "$DIST/api.tar.gz" \
   --exclude='./storage/logs/*.log' --exclude='./storage/app/private/*' \
   --exclude='./storage/framework/cache/data/*' --exclude='./storage/framework/sessions/*' \
   --exclude='./storage/framework/views/*.php' --exclude='./bootstrap/cache/*.php' \
+  --exclude='./storage/framework/testing/disks' \
   .
 cp "$ROOT/deploy/hostinger/api.env.production" "$ROOT/deploy/hostinger/remote-install.sh" "$DIST/"
 

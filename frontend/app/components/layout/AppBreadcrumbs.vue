@@ -14,6 +14,15 @@ const pageCrumbs = computed<BreadcrumbItem[]>(() => {
     const item = group.items.find((i) => route.path === i.to || route.path.startsWith(`${i.to}/`))
     if (!item) continue
     crumbs.push({ label: group.label })
+    // Collapsible parent (Money Back): Money › Money Back › Returns
+    const child = item.children?.find(
+      (c) => route.path === c.to || route.path.startsWith(`${c.to}/`),
+    )
+    if (child) {
+      crumbs.push({ label: item.label })
+      crumbs.push({ label: child.label, to: { path: child.to, query: filters.urlQuery } })
+      break
+    }
     crumbs.push({ label: item.label, to: { path: item.to, query: filters.urlQuery } })
     if (route.path !== item.to) {
       crumbs.push({ label: decodeURIComponent(route.path.split('/').pop() ?? '').toUpperCase() })

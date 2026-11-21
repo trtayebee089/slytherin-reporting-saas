@@ -27,6 +27,7 @@ class SettingsService
         'amazon_ads' => ['Amazon Ads', 'Sponsored Products, Brands and Display reports'],
         'clickup' => ['ClickUp', 'Review tasks and team workflow'],
         'google_sheets' => ['Google Sheets', 'COGS and goals import'],
+        'meta_ads' => ['Meta Ads', 'Daily Meta spend, purchases and clicks for the Shopify report'],
     ];
 
     /** GET /settings → SettingsResponse */
@@ -140,7 +141,7 @@ class SettingsService
 
             return $user;
         });
-        Password::broker('invites')->sendResetLink(['email' => $user->email]);
+        $user->sendInvite();
 
         return $user->load('clients');
     }
@@ -160,6 +161,37 @@ class SettingsService
         $target->save();
 
         return $target->load('clients');
+    }
+
+    /** DELETE /settings/users/:id: sign-ins and pending links go with the account */
+    public function deleteUser(User $target, User $by): void
+    {
+        $before = ['email' => $target->email, 'name' => $target->name, 'role' => $target->role->value, 'status' => $target->status->value];
+        DB::transaction(function () use ($target) {
+            $target->tokens()->delete();
+            DB::table(config('auth.passwords.users.table'))->where('email', $target->email)->delete();
+            $target->clients()->detach();
+            $target->delete();
+        });
+        app(AuditLogger::class)->log(null, $by, 'user.deleted', 'user', $target->id, $before, null);
+    }
+
+    /** POST /settings/users/:id/send-reset → "reset" | "invite" */
+    public function sendReset(User $target): string
+    {
+        if ($target->status === UserStatus::Disabled) {
+            throw ValidationException::withMessages(['user' => 'This account is disabled. Enable it first.']);
+        }
+        $invite = $target->status === UserStatus::Invited;
+        $status = $invite ? $target->sendInvite() : Password::broker()->sendResetLink(['email' => $target->email]);
+        if ($status === Password::RESET_THROTTLED) {
+            throw ValidationException::withMessages(['user' => 'An email was sent to this user less than a minute ago. Try again shortly.']);
+        }
+        if ($status !== Password::RESET_LINK_SENT) {
+            throw ValidationException::withMessages(['user' => __($status)]);
+        }
+
+        return $invite ? 'invite' : 'reset';
     }
 
     /** POST /settings/clients */

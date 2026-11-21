@@ -20,6 +20,9 @@ export default defineNuxtConfig({
       // Overridden by NUXT_PUBLIC_API_BASE_URL (the Laravel API, including /api)
       apiBaseUrl: '',
       defaultTimezone: 'Asia/Dhaka',
+      // NUXT_PUBLIC_TARGET_PLANNER_MOCK=true serves the Target Planner from in-browser sample
+      // data (app/utils/targetsMock.ts); every other page still uses the API
+      targetPlannerMock: false,
     },
   },
 

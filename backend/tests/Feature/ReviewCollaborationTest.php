@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Mail\ClientReviewMail;
 use App\Models\Client;
 use App\Models\User;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
 
 /** Review comments, version restore and "Send to client". */
 class ReviewCollaborationTest extends ApiTestCase
@@ -90,5 +92,23 @@ class ReviewCollaborationTest extends ApiTestCase
         $res->assertJsonPath('sentTo', ['cleo@client.test'])->assertJsonPath('notApproved', ['US', 'UK']);
         Event::assertDispatched(MessageSent::class, 1);
         $this->as($this->lead)->getJson('/api/reviews/weekly'.$q)->assertJsonPath('recipients', ['cleo@client.test']);
+    }
+
+    public function test_sent_review_uses_the_branded_template_and_replies_go_to_the_sender(): void
+    {
+        Mail::fake();
+        $this->as($this->lead)->postJson('/api/reviews/weekly/send'.$this->q('acme'), [
+            'recipients' => ['cleo@client.test'], 'subject' => 'Your weekly review', 'message' => "Hi Cleo,\nSee <b>below</b>.",
+        ])->assertOk();
+
+        Mail::assertSent(ClientReviewMail::class, function (ClientReviewMail $mail) {
+            $html = $mail->render();
+            $this->assertStringContainsString('Weekly business review', $html);
+            $this->assertStringContainsString('Lena Lead shared', $html);
+            $this->assertStringContainsString('&lt;b&gt;below&lt;/b&gt;', $html, 'the personal message is escaped');
+            $this->assertStringContainsString('/reviews/weekly?client=acme', $html);
+
+            return $mail->hasTo('cleo@client.test') && $mail->hasSubject('Your weekly review') && $mail->hasReplyTo($this->lead->email);
+        });
     }
 }

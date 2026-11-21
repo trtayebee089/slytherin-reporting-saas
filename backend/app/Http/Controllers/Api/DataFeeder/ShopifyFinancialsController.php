@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ClientScopedRequest;
 use App\Services\DataFeeder\AuditLogger;
 use App\Support\Import\ShopifyCostsTemplate;
+use App\Support\Reporting\ShopifyReport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -56,6 +57,10 @@ class ShopifyFinancialsController extends Controller
         ];
         foreach (self::FIELDS as $key => $col) {
             $out[$key] = $r->{$col} === null ? null : (in_array($key, self::COUNTS, true) ? (int) $r->{$col} : round((float) $r->{$col}, 2));
+            // Costs are amounts spent whatever sign they were stored with (ShopifyReport::COST_COLUMNS)
+            if ($out[$key] !== null && in_array($col, ShopifyReport::COST_COLUMNS, true)) {
+                $out[$key] = abs($out[$key]);
+            }
         }
         // The sheet's formula, when every input is present
         $inputs = ['shopifySales', 'shippingCosts', 'paymentFees', 'costOfGoods', 'taxes', 'metaAdSpend', 'googleAdSpend', 'mcfFees'];
@@ -126,7 +131,9 @@ class ShopifyFinancialsController extends Controller
         $user = $request->user();
         $values = ['currency' => 'USD', 'notes' => $d['notes'] ?? null, 'updated_by' => $user->id, 'updated_at' => now()];
         foreach (self::FIELDS as $k => $col) {
-            $values[$col] = $d[$k] ?? null;
+            $v = $d[$k] ?? null;
+            // A cost typed as a negative number (Sellerboard style) is still a cost
+            $values[$col] = $v !== null && in_array($col, ShopifyReport::COST_COLUMNS, true) ? abs((float) $v) : $v;
         }
 
         $id = DB::transaction(function () use ($client, $user, $d, $values) {

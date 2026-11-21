@@ -21,6 +21,7 @@ const ICON: Record<DataConnection['id'], string> = {
   amazon_ads: 'i-lucide-megaphone',
   clickup: 'i-lucide-list-checks',
   google_sheets: 'i-lucide-sheet',
+  meta_ads: 'i-lucide-chart-no-axes-combined',
 }
 
 async function connect(c: DataConnection) {
@@ -83,7 +84,12 @@ async function connect(c: DataConnection) {
         </div>
       </dl>
 
-      <div v-if="canManage" class="mt-auto flex gap-2">
+      <!-- Meta is linked by the server admin (one agency System User token, per-client ad accounts) -->
+      <p v-if="canManage && c.id === 'meta_ads'" class="mt-auto text-xs text-muted">
+        Synced automatically every 3 hours. Ad accounts are linked on the server with
+        <code>php artisan meta:connect</code>.
+      </p>
+      <div v-else-if="canManage" class="mt-auto flex gap-2">
         <UButton
           size="sm"
           :color="c.status === 'connected' ? 'neutral' : 'primary'"

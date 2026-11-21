@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Enums\Role;
 use App\Enums\UserStatus;
-use Illuminate\Auth\Notifications\ResetPassword;
+use App\Models\User;
+use App\Notifications\InviteNotification;
+use App\Notifications\ResetPasswordNotification;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 
@@ -118,7 +120,39 @@ class AuthTest extends ApiTestCase
         $unknown = $this->postJson('/api/auth/forgot-password', ['email' => 'unknown@example.test'])->assertOk();
 
         $this->assertSame($known->json(), $unknown->json());
-        Notification::assertSentTo($user, ResetPassword::class);
+        Notification::assertSentTo($user, ResetPasswordNotification::class, function (ResetPasswordNotification $n) use ($user) {
+            $mail = $n->toMail($user);
+            $html = (string) $mail->render();
+            $this->assertSame('Reset your '.config('app.name').' password', $mail->subject);
+            $this->assertStringContainsString('reset-password?token='.$n->token.'&amp;email=known%40example.test', $html);
+            $this->assertStringContainsString('60 minutes', $html);
+
+            return true;
+        });
+    }
+
+    public function test_invited_users_get_the_invitation_email_with_their_access(): void
+    {
+        Notification::fake();
+        $admin = $this->makeUser(Role::Admin);
+        $client = $this->makeClient('acme', ['US']);
+
+        $this->as($admin)->postJson('/api/settings/users/invite', ['email' => 'new@example.test', 'role' => 'analyst', 'clients' => ['acme']])->assertCreated();
+
+        $invited = User::query()->where('email', 'new@example.test')->firstOrFail();
+        Notification::assertSentTo($invited, InviteNotification::class, function (InviteNotification $n) use ($invited, $client) {
+            $mail = $n->toMail($invited);
+            $html = (string) $mail->render();
+            $this->assertStringContainsString('invited', $mail->subject);
+            $this->assertStringContainsString('Analyst', $html);
+            $this->assertStringContainsString($client->name, $html);
+            $this->assertStringContainsString('3 days', $html);
+            // The token is an invites-broker token: it resets the password of the invited account
+            $this->assertTrue(Password::broker('invites')->tokenExists($invited, $n->token));
+
+            return true;
+        });
+        Notification::assertNotSentTo($invited, ResetPasswordNotification::class);
     }
 
     public function test_reset_password_sets_password_activates_invited_user_and_revokes_tokens(): void

@@ -18,8 +18,9 @@ use Illuminate\Support\Facades\DB;
  * Cost and ad rows count for a window only when their period lies inside it, and a figure is
  * shown only when those periods cover every day of the window: partial coverage would make
  * profit look better than it is, and spreading a longer period over days would be an estimate.
- * When two sources give the same field for the same period, the first source in
- * data_feeder.shopify_cost_source_priority wins.
+ * When two sources give the same field for the same days, the first source in
+ * data_feeder.shopify_cost_source_priority wins (a period of a lower-ranked source that overlaps
+ * days already given is left out whole).
  */
 class ShopifyReport
 {
@@ -35,8 +36,8 @@ class ShopifyReport
         ['metaAdSales', 'Ad Sales (Meta)', 'money', 'up', false],
         ['metaAdOrders', 'Ad Orders (Meta)', 'number', 'up', false],
         ['metaRoas', 'ROAS (Meta)', 'decimal', 'up', false],
-        ['metaAddsToCart', 'Adds to Cart (Meta)', 'number', 'up', false],
-        ['metaContentViews', 'Content Views (Meta)', 'number', 'up', false],
+        // Adds to Cart (Meta) and Content Views (Meta) were removed from the grid on 12 Nov 2026 at
+        // the client's request; the figures are still imported and stored (value() still knows them)
         ['totalAdSpend', 'Total Ad Spend', 'money', 'down', false],
         ['metaAdSpend', 'Ad Spend (Meta)', 'money', 'down', false],
         ['googleAdSpend', 'Ad Spend (Google)', 'money', 'down', false],
@@ -51,6 +52,13 @@ class ShopifyReport
         ['contribution', 'Contribution Profit', 'money', 'up', true],
         ['margin', 'Margin', 'percent', 'up', true],
     ];
+
+    /**
+     * Costs subtracted from Shopify Sales. They are amounts spent, so their sign is ignored:
+     * Sellerboard exports costs as negative numbers, typed-in figures are usually positive, and
+     * either way a cost must lower contribution profit (12 Nov 2026).
+     */
+    public const COST_COLUMNS = ['shipping_costs', 'payment_fees', 'cost_of_goods', 'taxes', 'meta_ad_spend', 'google_ad_spend', 'mcf_fees'];
 
     private const COST_FIELDS = [
         'shopify_sales', 'meta_ad_sales', 'meta_ad_orders', 'meta_ad_spend', 'meta_clicks', 'meta_impressions',
@@ -117,27 +125,42 @@ class ShopifyReport
             ->sortBy(fn ($r) => [$priority[$r->source] ?? 999, $r->id]);
 
         $days = Period::eachDay($range);
+        // Rows are already in priority order, so grouping keeps the best-ranked source first
+        $bySource = $rows->groupBy('source');
         $out = [];
         foreach (self::COST_FIELDS as $f) {
-            // Per period, the best-ranked source that reported this field
-            $byPeriod = [];
-            foreach ($rows as $r) {
-                $key = substr((string) $r->period_start, 0, 10).'|'.substr((string) $r->period_end, 0, 10);
-                if ($r->{$f} !== null && ! isset($byPeriod[$key])) {
-                    $byPeriod[$key] = (float) $r->{$f};
+            $covered = [];
+            $total = 0.0;
+            $overlap = false;
+            foreach ($bySource as $sourceRows) {
+                // This source's periods that reported the field (first row of a period wins)
+                $periods = [];
+                foreach ($sourceRows as $r) {
+                    $key = substr((string) $r->period_start, 0, 10).'|'.substr((string) $r->period_end, 0, 10);
+                    if ($r->{$f} !== null && ! isset($periods[$key])) {
+                        $periods[$key] = in_array($f, self::COST_COLUMNS, true) ? abs((float) $r->{$f}) : (float) $r->{$f};
+                    }
                 }
+                $taken = [];
+                foreach ($periods as $key => $value) {
+                    [$a, $b] = explode('|', $key);
+                    $periodDays = Period::eachDay(new DateRange($a, $b));
+                    // A better-ranked source already gave some of these days: it wins them all
+                    // (e.g. a bi-weekly Ads Manager export over the API's daily rows)
+                    if (array_intersect_key(array_flip($periodDays), $covered)) {
+                        continue;
+                    }
+                    // Within one source, overlapping periods are ambiguous: show nothing
+                    foreach ($periodDays as $d) {
+                        $overlap = $overlap || isset($taken[$d]);
+                        $taken[$d] = true;
+                    }
+                    $total += $value;
+                }
+                $covered += $taken;
             }
             // Every day of the window must be covered exactly once
-            $covered = [];
-            $overlap = false;
-            foreach (array_keys($byPeriod) as $key) {
-                [$a, $b] = explode('|', $key);
-                foreach (Period::eachDay(new DateRange($a, $b)) as $d) {
-                    $overlap = $overlap || isset($covered[$d]);
-                    $covered[$d] = true;
-                }
-            }
-            $out[$f] = ! $overlap && count($covered) === count($days) ? array_sum($byPeriod) : null;
+            $out[$f] = ! $overlap && count($covered) === count($days) ? $total : null;
         }
 
         return $out;

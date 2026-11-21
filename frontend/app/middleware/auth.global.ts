@@ -2,10 +2,13 @@
 const PUBLIC_PAGES = ['/forgot-password', '/reset-password']
 
 export default defineNuxtRouteMiddleware(async (to) => {
-  if (PUBLIC_PAGES.includes(to.path)) return
+  // The static host redirects /reset-password to /reset-password/ (each page is a folder), so
+  // compare paths without the trailing slash
+  const path = to.path.replace(/\/+$/, '') || '/'
+  if (PUBLIC_PAGES.includes(path)) return
 
   const { isLoggedIn, user, fetchMe } = useAuth()
-  const isLoginPage = to.path === '/login'
+  const isLoginPage = path === '/login'
 
   if (!isLoggedIn.value) {
     if (isLoginPage) return

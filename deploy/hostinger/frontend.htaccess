@@ -1,12 +1,22 @@
 # analytics.zonhack.com — static Nuxt SPA (built with `pnpm generate:hostinger`)
 Options -Indexes -MultiViews
 
+# Each generated page is a folder (reset-password/index.html). Without this the server answers
+# /reset-password with a 301 to /reset-password/, which broke emailed links; the rewrite below
+# serves the folder's index.html at the same URL instead.
+DirectorySlash Off
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
     # Force HTTPS
     RewriteCond %{HTTPS} !=on
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # /reset-password → reset-password/index.html, no redirect (query string kept)
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteCond %{REQUEST_FILENAME}/index.html -f
+    RewriteRule ^(.*[^/])$ /$1/index.html [L]
 
     # Real files and folders are served as-is; every other path is a client-side route
     RewriteCond %{REQUEST_FILENAME} -f [OR]

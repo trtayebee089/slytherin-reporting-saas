@@ -72,7 +72,10 @@ const connectionIssues = computed(
     <SkeletonCard v-else-if="!data" variant="list" :rows="5" />
 
     <template v-else>
-      <ProfileTab v-if="tab === 'profile'" :profile="data.profile" @saved="refresh()" />
+      <template v-if="tab === 'profile'">
+        <ProfileTab :profile="data.profile" @saved="refresh()" />
+        <SecurityCard :email="data.profile.email" @email-changed="refresh()" />
+      </template>
       <UsersTab
         v-else-if="tab === 'users'"
         :users="data.users"

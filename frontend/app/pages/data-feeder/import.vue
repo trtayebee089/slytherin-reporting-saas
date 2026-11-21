@@ -373,7 +373,11 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
         </UFormField>
         <UFormField
           label="Marketplace"
-          :required="form.importType === 'marketplace_daily_metrics' || form.importType === 'product_daily_metrics'"
+          :required="
+            ['marketplace_daily_metrics', 'product_daily_metrics', 'product_order_lines'].includes(
+              form.importType,
+            )
+          "
           :error="fieldErrors.market"
           description="The marketplace the whole file covers (or map a column later)."
         >
@@ -424,7 +428,7 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
           variant="subtle"
           icon="i-lucide-file-spreadsheet"
           title="Shopify costs template"
-          description="Meta, Google and Sellerboard figures with no export: download the template, fill it in Excel or Google Sheets, download it as XLSX or CSV and import it here with source &quot;Shopify costs template&quot;. Rows left without amounts are skipped."
+          description='Meta, Google and Sellerboard figures with no export: download the template, fill it in Excel or Google Sheets, download it as XLSX or CSV and import it here with source "Shopify costs template". Rows left without amounts are skipped.'
           :actions="[
             {
               label: 'Download template (XLSX)',

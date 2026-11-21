@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { PERIOD_PRESETS } from '~/stores/filters'
 import type { PeriodPreset } from '~/types/api'
+import { comparisonRange, daysBetween } from '#shared/utils/period'
 
 withDefaults(defineProps<{ block?: boolean }>(), { block: false })
 
@@ -27,8 +28,25 @@ function choose(p: PeriodPreset) {
   open.value = false
 }
 
+/**
+ * Any day up to today can be picked (in the user's timezone); days after "data through" show
+ * a notice instead of being blocked, since some marketplaces may already have later data.
+ */
+const today = computed(() => todayIso())
+const draftDays = computed(() =>
+  draft.from && draft.to && draft.from <= draft.to ? daysBetween(draft.from, draft.to) + 1 : 0,
+)
+const draftComparison = computed(() =>
+  draftDays.value
+    ? comparisonRange({ from: draft.from, to: draft.to }, filters.compare, 'custom')
+    : null,
+)
+const draftError = computed(() =>
+  draft.from && draft.to && draft.from > draft.to ? 'The start must be on or before the end.' : '',
+)
+
 function applyCustom() {
-  if (!draft.from || !draft.to) return
+  if (!draft.from || !draft.to || draftError.value) return
   filters.setCustomRange({ from: draft.from, to: draft.to })
   open.value = false
 }
@@ -86,7 +104,7 @@ function applyCustom() {
                   v-model="draft.from"
                   type="date"
                   size="sm"
-                  :max="filters.anchor"
+                  :max="draft.to || today"
                   class="w-full"
                 />
               </UFormField>
@@ -95,12 +113,32 @@ function applyCustom() {
                   v-model="draft.to"
                   type="date"
                   size="sm"
-                  :max="filters.anchor"
+                  :min="draft.from || undefined"
+                  :max="today"
                   class="w-full"
                 />
               </UFormField>
             </div>
-            <UButton type="submit" size="sm" block label="Apply range" />
+            <p v-if="draftError" class="text-xs text-error" role="alert">{{ draftError }}</p>
+            <template v-else-if="draftDays">
+              <p class="text-xs text-muted num">
+                {{ draftDays }} {{ draftDays === 1 ? 'day' : 'days' }}
+                <template v-if="draftComparison">
+                  · compared with {{ formatPeriod(draftComparison.from, draftComparison.to) }}
+                </template>
+              </p>
+              <p v-if="draft.to > filters.anchor" class="text-xs text-(--metric-warning)">
+                Days after {{ formatDate(filters.anchor, 'MMM D') }} may be incomplete for some
+                marketplaces.
+              </p>
+            </template>
+            <UButton
+              type="submit"
+              size="sm"
+              block
+              label="Apply range"
+              :disabled="!draft.from || !draft.to || !!draftError"
+            />
           </form>
           <p class="mt-2 px-2.5 text-xs text-dimmed">
             Data through {{ formatDate(filters.anchor, 'MMM D, YYYY') }}

@@ -67,15 +67,9 @@ class Scorecard
         $prev = $previous ? $this->metrics->byMarketplace($local, $previous) : [];
         $ly = $lastYear ? $this->metrics->byMarketplace($local, $lastYear) : [];
 
+        // No "Amazon (All · USD)" total block: removed on 12 Nov 2026 at the client's request; each
+        // marketplace keeps its own block in local currency
         $blocks = [];
-        if (count($q->mps) > 1) {
-            $blocks[] = $this->block('ALL', 'All marketplaces', 'USD',
-                $this->metrics->totals($q->scope, $q->current),
-                $previous ? $this->metrics->totals($q->scope, $previous) : null,
-                $lastYear ? $this->metrics->totals($q->scope, $lastYear) : null,
-                $withProfit ? $this->sellerboard($q, $q->mps, [$q->current, $previous, $lastYear], true) : null,
-                $withProfit);
-        }
         foreach ($q->mps as $mp) {
             $m = Marketplace::from($mp);
             $blocks[] = $this->block($mp, $mp, $m->currency(),

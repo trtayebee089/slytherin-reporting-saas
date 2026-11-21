@@ -6,6 +6,7 @@ const props = defineProps<{ collapsed?: boolean }>()
 
 const ui = useUiStore()
 const filters = useFiltersStore()
+const route = useRoute()
 const { can } = usePermissions()
 
 // Items the current role cannot see are dropped; empty groups disappear with them
@@ -16,6 +17,23 @@ const items = computed<NavigationMenuItem[][]>(() =>
       { label: group.label, type: 'label' },
       ...group.items.map<NavigationMenuItem>((item) => {
         const count = item.badge === 'alerts' ? ui.unreadAlerts : 0
+        const children = item.children?.filter((c) => can(c.permission))
+        if (children?.length) {
+          // Collapsible parent: opens by itself when one of its pages is showing
+          const inside = route.path === item.to || route.path.startsWith(`${item.to}/`)
+          return {
+            label: item.label,
+            icon: item.icon,
+            value: item.to,
+            defaultOpen: inside,
+            active: inside,
+            children: children.map((c) => ({
+              label: c.label,
+              icon: c.icon,
+              to: { path: c.to, query: filters.urlQuery },
+            })),
+          }
+        }
         return {
           label: item.label,
           icon: item.icon,

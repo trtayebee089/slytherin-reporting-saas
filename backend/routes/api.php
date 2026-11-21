@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AdvertisingController;
 use App\Http\Controllers\Api\AlertController;
 use App\Http\Controllers\Api\AnalyticsController;
@@ -7,13 +8,15 @@ use App\Http\Controllers\Api\AskController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DataFeeder\CostController;
 use App\Http\Controllers\Api\DataFeeder\FeeController;
-use App\Http\Controllers\Api\DataFeeder\ShopifyFinancialsController;
 use App\Http\Controllers\Api\DataFeeder\ImportController;
+use App\Http\Controllers\Api\DataFeeder\ShopifyFinancialsController;
 use App\Http\Controllers\Api\MetaController;
+use App\Http\Controllers\Api\MoneyBackController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ReviewController;
 use App\Http\Controllers\Api\SettingsController;
+use App\Http\Controllers\Api\TargetController;
 use App\Http\Controllers\Api\WorkspaceController;
 use Illuminate\Support\Facades\Route;
 
@@ -108,17 +111,55 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         Route::put('workspace/notes/{marketplace}', [WorkspaceController::class, 'saveNote'])->where('marketplace', '[A-Za-z]{2}');
     });
 
+    // ── Own account (every role) ──
+    Route::get('account', [AccountController::class, 'show']);
+    Route::put('account/email', [AccountController::class, 'email'])->middleware('throttle:password-reset');
+    Route::put('account/password', [AccountController::class, 'password'])->middleware('throttle:password-reset');
+
     // ── Settings ──
     Route::put('settings/profile', [SettingsController::class, 'profile']);
     Route::put('settings/notifications', [SettingsController::class, 'notifications']);
     Route::get('settings', [SettingsController::class, 'index'])->middleware('permission:settings.view');
     Route::post('settings/users/invite', [SettingsController::class, 'invite'])->middleware('permission:settings.users');
     Route::patch('settings/users/{id}', [SettingsController::class, 'updateUser'])->whereNumber('id')->middleware('permission:settings.users');
+    Route::delete('settings/users/{id}', [SettingsController::class, 'deleteUser'])->whereNumber('id')->middleware('permission:settings.users');
+    Route::post('settings/users/{id}/send-reset', [SettingsController::class, 'sendReset'])->whereNumber('id')->middleware(['permission:settings.users', 'throttle:password-reset']);
     Route::post('settings/clients', [SettingsController::class, 'createClient'])->middleware('permission:settings.clients');
     Route::patch('settings/clients/{id}', [SettingsController::class, 'updateClient'])->where('id', '[a-z0-9-]+')->middleware('permission:settings.clients');
     Route::delete('settings/clients/{id}', [SettingsController::class, 'deleteClient'])->where('id', '[a-z0-9-]+')->middleware('permission:settings.clients');
     Route::post('settings/connections/{id}/reconnect', [SettingsController::class, 'reconnect'])->middleware('permission:settings.connections');
     Route::put('settings/goals', [SettingsController::class, 'goals'])->middleware('permission:settings.goals');
+
+    // ── Target Planner (client-scoped: ?client=…) ──
+    Route::prefix('targets')->group(function () {
+        Route::middleware('permission:targets.view')->group(function () {
+            Route::get('plans', [TargetController::class, 'index']);
+            Route::get('plan', [TargetController::class, 'show']);
+            Route::get('plans/{id}/history', [TargetController::class, 'history'])->whereNumber('id');
+            Route::get('performance', [TargetController::class, 'performance']);
+            Route::get('summary', [TargetController::class, 'summary']);
+        });
+        Route::middleware('permission:targets.manage')->group(function () {
+            Route::post('plans', [TargetController::class, 'store']);
+            Route::post('plans/copy', [TargetController::class, 'copy']);
+            Route::put('plans/{id}', [TargetController::class, 'update'])->whereNumber('id');
+            Route::post('plans/{id}/notes', [TargetController::class, 'storeNote'])->whereNumber('id');
+        });
+    });
+
+    // ── Money Back (Sellerboard Returns / Lost & Damaged reports, case tracking) ──
+    Route::prefix('money-back')->group(function () {
+        Route::middleware('permission:profit.view')->group(function () {
+            Route::get('{type}/summary', [MoneyBackController::class, 'summary'])->whereIn('type', ['returns', 'lost-damaged']);
+            Route::get('{type}/items', [MoneyBackController::class, 'items'])->whereIn('type', ['returns', 'lost-damaged']);
+            Route::get('{type}/imports', [MoneyBackController::class, 'imports'])->whereIn('type', ['returns', 'lost-damaged']);
+        });
+        Route::middleware('permission:feeder.import')->group(function () {
+            Route::post('{type}/imports', [MoneyBackController::class, 'import'])->whereIn('type', ['returns', 'lost-damaged'])->middleware('throttle:imports');
+            Route::post('items/bulk', [MoneyBackController::class, 'bulk']);
+            Route::patch('items/{id}', [MoneyBackController::class, 'update'])->whereNumber('id');
+        });
+    });
 
     // ── Data Feeder (every route except meta is client-scoped: ?client=…) ──
     Route::prefix('data-feeder')->group(function () {

@@ -44,7 +44,7 @@ async function submit() {
       <h1 class="text-2xl font-semibold tracking-tight text-highlighted">Choose a password</h1>
       <p class="mt-1 text-sm text-muted">
         For <span class="font-medium text-default">{{ email || 'your account' }}</span
-        >. At least 10 characters, with letters and numbers.
+        >. At least 8 characters.
       </p>
     </div>
 

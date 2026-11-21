@@ -39,6 +39,9 @@ enum Permission: string
     case FeederFees = 'feeder.fees';
     // Add and edit products, and confirm product catalog imports
     case FeederProducts = 'feeder.products';
+    // Target Planner: see targets and performance; create, edit and copy targets
+    case TargetsView = 'targets.view';
+    case TargetsManage = 'targets.manage';
 
     // Server-only
     case ProductsNotes = 'products.notes';

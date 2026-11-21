@@ -32,11 +32,8 @@ class AppServiceProvider extends ServiceProvider
     {
         Model::shouldBeStrict(! $this->app->isProduction());
 
-        Password::defaults(function () {
-            $rule = Password::min(10)->letters()->numbers();
-
-            return $this->app->isProduction() ? $rule->mixedCase()->uncompromised() : $rule;
-        });
+        // Simple rule by request: any password of 8+ characters (no character-mix or breach checks)
+        Password::defaults(fn () => Password::min(8));
 
         RateLimiter::for('api', fn (Request $request) => Limit::perMinute(240)->by($request->user()?->id ?: $request->ip()));
         RateLimiter::for('ask', fn (Request $request) => Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));

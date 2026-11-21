@@ -191,14 +191,15 @@ class ShopifyReportingTest extends ApiTestCase
         $this->assertSame('$1,000.00', $res->json('visualization.rows.0.value'));
         $this->assertDatabaseHas('ask_queries', ['intent' => 'shopify']);
     }
+
     public function test_the_meta_ads_manager_export_imports_as_is(): void
     {
         $this->shopify([['2026-10-14', 1000.00, 500, 10, 10, 40, 3]]);
         // Ads Manager › Export table data: a "Month" range column, CPC/CTR instead of clicks/impressions
         $header = 'Month,"Ad set name","Amount spent (USD)","CPC (all)","CTR (all)","Adds to cart","Content views",Purchases,"Purchase ROAS (return on ad spend)","Purchases conversion value","Reporting starts","Reporting ends"';
-        $up = $this->import('shopify_period_costs', 'meta_ads', $header."
-\"2026-10-14 - 2026-10-27\",,1473.34,0.63863893,1.80369652,219,3158,67,3.21193343,4732.27,2026-10-14,2026-10-27
-");
+        $up = $this->import('shopify_period_costs', 'meta_ads', $header.'
+"2026-10-14 - 2026-10-27",,1473.34,0.63863893,1.80369652,219,3158,67,3.21193343,4732.27,2026-10-14,2026-10-27
+');
         $fields = collect($up['fields'])->keyBy('key');
         foreach (['period_start', 'period_end', 'meta_ad_spend', 'meta_ad_orders', 'meta_ad_sales', 'meta_adds_to_cart', 'meta_content_views', 'meta_cpc', 'meta_ctr'] as $f) {
             $this->assertNotNull($fields[$f]['column'], "$f is mapped");
@@ -215,8 +216,9 @@ class ShopifyReportingTest extends ApiTestCase
         $this->assertEquals(1473.34, $rows['metaAdSpend']['current']);
         $this->assertEquals(4732.27, $rows['metaAdSales']['current']);
         $this->assertEquals(3.21, $rows['metaRoas']['current']);
-        $this->assertEquals(219, $rows['metaAddsToCart']['current']);
-        $this->assertEquals(3158, $rows['metaContentViews']['current']);
+        // Still stored (above) but no longer rows of the report (12 Nov 2026)
+        $this->assertFalse($rows->has('metaAddsToCart'));
+        $this->assertFalse($rows->has('metaContentViews'));
         $this->assertEquals(0.0180, $rows['ctr']['current']);
         $this->assertEquals(0.64, $rows['cpc']['current']);
     }
@@ -224,10 +226,10 @@ class ShopifyReportingTest extends ApiTestCase
     public function test_meta_rows_per_ad_set_are_added_up_per_period(): void
     {
         $this->shopify([['2026-10-14', 1000.00, 500, 10, 10, 40, 3]]);
-        $this->import('shopify_period_costs', 'meta_ads', "Ad set name,Amount spent (USD),Purchases,Purchases conversion value,Adds to cart,Reporting starts,Reporting ends
-"
-            ."Prospecting,100.50,3,300,10,2026-10-14,2026-10-27
-Retargeting,50.25,2,150,5,2026-10-14,2026-10-27");
+        $this->import('shopify_period_costs', 'meta_ads', 'Ad set name,Amount spent (USD),Purchases,Purchases conversion value,Adds to cart,Reporting starts,Reporting ends
+'
+            .'Prospecting,100.50,3,300,10,2026-10-14,2026-10-27
+Retargeting,50.25,2,150,5,2026-10-14,2026-10-27');
         $this->assertDatabaseCount('shopify_period_costs', 1);
         $this->assertDatabaseHas('shopify_period_costs', ['meta_ad_spend' => 150.75, 'meta_ad_orders' => 5, 'meta_ad_sales' => 450, 'meta_adds_to_cart' => 15]);
     }

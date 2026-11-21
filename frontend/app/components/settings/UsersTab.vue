@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Client, Role, TeamMember } from '~/types/api'
 import { ROLE_LABELS } from '~/config/permissions'
 import type { DataColumn } from '~/utils/table'
@@ -37,7 +38,126 @@ const columns: DataColumn<TeamMember>[] = [
     csv: (r) => r.clients.join(' '),
   },
   { key: 'lastActiveAt', label: 'Last active', format: 'text' },
+  {
+    key: 'id',
+    label: 'Actions',
+    format: 'text',
+    align: 'right',
+    sortable: false,
+    hideable: false,
+    exportable: false,
+  },
 ]
+
+const displayName = (u: TeamMember) =>
+  u.name || (u.status === 'invited' ? 'Pending invite' : u.email.split('@')[0])
+
+/* Row actions: password reset / resend invite, disable / enable, delete */
+const { setUserStatus, sendUserReset, deleteUser } = useSettingsActions()
+const busyId = ref<string | null>(null)
+
+function rowActions(user: TeamMember): DropdownMenuItem[][] {
+  const first: DropdownMenuItem[] = []
+  if (user.status === 'invited') {
+    first.push({
+      label: 'Resend invitation',
+      icon: 'i-lucide-mail',
+      onSelect: () => sendReset(user),
+    })
+  } else if (user.status === 'active') {
+    first.push({
+      label: 'Send password reset',
+      icon: 'i-lucide-key-round',
+      onSelect: () => sendReset(user),
+    })
+  }
+  first.push(
+    user.status === 'disabled'
+      ? { label: 'Enable account', icon: 'i-lucide-user-check', onSelect: () => toggleStatus(user) }
+      : { label: 'Disable account', icon: 'i-lucide-user-x', onSelect: () => toggleStatus(user) },
+  )
+  return [
+    first,
+    [
+      {
+        label: 'Delete user',
+        icon: 'i-lucide-trash-2',
+        color: 'error',
+        onSelect: () => (deleting.value = user),
+      },
+    ],
+  ]
+}
+
+async function sendReset(user: TeamMember) {
+  busyId.value = user.id
+  try {
+    const res = await sendUserReset(user.id)
+    toast.add({
+      title: res.kind === 'invite' ? 'Invitation sent again' : 'Password reset email sent',
+      description:
+        res.kind === 'invite'
+          ? `${user.email} can set their password from the new link (valid 3 days).`
+          : `${user.email} can choose a new password from the link (valid 60 minutes).`,
+      icon: 'i-lucide-mail-check',
+      color: 'success',
+    })
+  } catch (e) {
+    toast.add({ title: 'Email not sent', description: friendlyError(e), color: 'error' })
+  } finally {
+    busyId.value = null
+  }
+}
+
+async function toggleStatus(user: TeamMember) {
+  const next = user.status === 'disabled' ? 'active' : 'disabled'
+  busyId.value = user.id
+  try {
+    const updated = await setUserStatus(user.id, next)
+    user.status = updated.status
+    toast.add({
+      title:
+        next === 'disabled'
+          ? `${displayName(user)} is disabled and signed out`
+          : `${displayName(user)} can sign in again`,
+      icon: 'i-lucide-check',
+      color: 'success',
+      duration: 2500,
+    })
+  } catch (e) {
+    toast.add({ title: 'Status not changed', description: friendlyError(e), color: 'error' })
+  } finally {
+    busyId.value = null
+  }
+}
+
+const deleting = ref<TeamMember | null>(null)
+const deleteBusy = ref(false)
+async function confirmDelete() {
+  const user = deleting.value
+  if (!user) return
+  deleteBusy.value = true
+  try {
+    await deleteUser(user.id)
+    local.value = local.value.filter((u) => u.id !== user.id)
+    deleting.value = null
+    toast.add({
+      title: `${user.email} was deleted`,
+      icon: 'i-lucide-check',
+      color: 'success',
+      duration: 2500,
+    })
+    emit('changed')
+  } catch (e) {
+    toast.add({ title: 'User not deleted', description: friendlyError(e), color: 'error' })
+  } finally {
+    deleteBusy.value = false
+  }
+}
+
+/** Team leads cannot manage admins; nobody manages themselves here */
+const canManage = (u: TeamMember) =>
+  u.id !== auth.user?.id && (auth.user?.role === 'admin' || u.role !== 'admin')
 
 async function changeRole(user: TeamMember, role: Role) {
   const before = user.role
@@ -116,9 +236,12 @@ const clientName = (id: string) => props.clients.find((c) => c.id === id)?.name 
             size="sm"
           />
           <span class="flex flex-col min-w-0">
-            <span class="font-medium text-highlighted truncate">{{
-              row.name || 'Pending invite'
-            }}</span>
+            <span class="font-medium text-highlighted truncate"
+              >{{ displayName(row) }}
+              <span v-if="row.id === auth.user?.id" class="text-xs font-normal text-muted"
+                >(you)</span
+              ></span
+            >
             <span class="text-xs text-muted truncate">{{ row.email }}</span>
           </span>
         </span>
@@ -155,7 +278,58 @@ const clientName = (id: string) => props.clients.find((c) => c.id === id)?.name 
           row.lastActiveAt ? formatRelative(row.lastActiveAt) : '—'
         }}</span>
       </template>
+      <template #cell-id="{ row }">
+        <UButton
+          v-if="row.id === auth.user?.id"
+          to="/account"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-user-cog"
+          label="My profile"
+        />
+        <UDropdownMenu
+          v-else-if="canManage(row)"
+          :items="rowActions(row)"
+          :content="{ align: 'end' }"
+        >
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            icon="i-lucide-ellipsis"
+            :loading="busyId === row.id"
+            :aria-label="`Actions for ${row.email}`"
+          />
+        </UDropdownMenu>
+      </template>
     </DataTable>
+
+    <UModal
+      :open="!!deleting"
+      title="Delete this user?"
+      :description="deleting ? `${deleting.email} loses access immediately.` : ''"
+      @update:open="(v: boolean) => !v && (deleting = null)"
+    >
+      <template #body>
+        <p class="text-sm text-muted">
+          This can't be undone. Comments, reviews and imports they made stay, under their name. To
+          block access but keep the account, disable it instead.
+        </p>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton color="neutral" variant="ghost" label="Cancel" @click="deleting = null" />
+          <UButton
+            color="error"
+            icon="i-lucide-trash-2"
+            label="Delete user"
+            :loading="deleteBusy"
+            @click="confirmDelete"
+          />
+        </div>
+      </template>
+    </UModal>
 
     <UModal
       v-model:open="inviteOpen"

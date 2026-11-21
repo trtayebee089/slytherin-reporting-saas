@@ -145,6 +145,33 @@ Import the **Sales Trend** (daily totals) export as well: marketplace-level figu
 Sales and Advertising totals, Profit) come from it when present; the product rows answer
 per-product questions. The two are never added together.
 
+### Sellerboard Orders report → product daily metrics (`product_order_lines`)
+
+Added 12 Nov 2026. Sellerboard › Orders exported as CSV or XLSX: one row per order line
+(`Order number, Order date, Product, ASIN, SKU, Units, Refunds, Sales, Promo, Sellable Quota,
+Refund сost, Amazon fees, Cost of Goods, Shipping, Gross profit, Expenses, Net profit, Margin, ROI,
+Coupon, Comment`), e.g. the bi-weekly report's "C.Profit" tab. Import type **Product orders (per
+order line)**, source **Sellerboard Orders report**, and choose the marketplace (the export has no
+marketplace column).
+
+- **Summed per ASIN and day** in the preview: each extra line of the same ASIN and order date is
+  shown as "Added into row N"; Orders = distinct order numbers.
+- **Columns written** to `daily_product_metrics`: sales, units, orders, refund units (`Refunds`),
+  refunds (`Refund сost`), promotion value (`Promo`), Amazon fees → `fba_fees` (Sellerboard gives
+  referral + FBA as one figure, so `referral_fees` is set to 0 to avoid counting it twice), COGS,
+  and Net profit as exported (`profits`, reference only). Costs are stored as positive amounts.
+  The product name loses Sellerboard's " / Price: …" suffix; new ASINs join the catalog.
+- **Merge, not replace.** Ad spend, ad sales, clicks, impressions and sessions already stored for
+  the day (Scale Insights Product Sales Trend) are kept; only the columns above are replaced (the
+  preview says "Replaces the stored values (…)"). A later Scale Insights product import of the same
+  day replaces the whole row again (newest file wins).
+- Ignored: Sellable Quota, Shipping, Gross profit, Expenses, Margin, ROI, Coupon, Comment (derived
+  or empty). The dashboard's contribution does not subtract Promo, so it is higher than Sellerboard's
+  net profit by the promo amount.
+- Verified with `Copy of BI-WEEKLY REPORT - WAVESRX - C.Profit (Current).csv`: 1,248 lines → 624
+  ASIN-days, 88 products, 0 rejected; totals reproduce the file (1,335 units, $71,387.90 sales,
+  $18,923.82 Amazon fees, $21,061.36 COGS).
+
 ### Sellerboard → marketplace period totals (`marketplace_period_metrics`)
 
 No native Sellerboard export was available, so there is **no fixed column layout**. The adapter
@@ -212,7 +239,7 @@ daily report's total sales), shipping costs, payment fees, cost of goods, tax, a
 (purchases value, purchases, clicks (all), impressions). The tab's labels are aliases, so a flat
 export of it maps itself. One row per period; a single `Day` column makes one-day periods. Each
 source fills only its own columns. For the same period and field: typed-in figures win, then
-the template, then Sellerboard, then Meta Ads, then generic (`data_feeder.shopify_cost_source_priority`).
+the template, then Sellerboard, then Meta Ads, then the Meta API sync, then generic (`data_feeder.shopify_cost_source_priority`).
 
 **Shopify costs template (source `template`).** For figures with no export, the team downloads
 **Data Feeder › Shopify Financials › Download template** (XLSX, `GET
@@ -235,7 +262,31 @@ inflated profit, and a longer period is never spread over days. Enter the same d
 period (or daily rows). Verified: the sheet's 30 Sep – 13 Oct 2026 figures reproduce its −$512.91
 contribution profit, −4.32 % margin, $5,547.55 total ad spend and 2.14 TROAS.
 
-Meta "Ad Sales", "Ad Orders", CTR and CPC show only when Meta Ads results are imported or typed in;
+**Cost signs (12 Nov 2026).** Shipping, payment fees, COGS, tax, Meta and Google spend and MCF fees
+are amounts spent, whatever their sign. Sellerboard shows costs as negative numbers; imports and the
+Shopify Financials page store them as positive (the preview warns "Negative costs read as amounts
+spent"), and the report uses their magnitude, so rows stored with negative signs before this change
+also report correctly without re-importing.
+
+**Meta Ads auto-sync (source `meta_api`, 21 Nov 2026).** `php artisan meta:sync` (scheduled every 3
+hours) pulls each linked client's account-level Meta results per day from the Marketing API
+(`/act_<id>/insights`, `time_increment=1`, `use_unified_attribution_setting=true` so attribution
+matches Ads Manager): spend, purchases and purchase value (`omni_purchase`), clicks (all),
+impressions, adds to cart, content views. Each run re-fetches the last `META_LOOKBACK_DAYS` (28)
+through yesterday in the client's time zone and overwrites them, because Meta keeps attributing
+purchases to past days; days without delivery are stored as zeros so windows are fully covered.
+Several ad accounts are added up per day (they must share a currency). Setup:
+1. Business Manager › System users: create one, assign the client ad accounts (view performance),
+   generate a token with `ads_read`, put it in `META_ACCESS_TOKEN`.
+2. `php artisan meta:connect <client-slug> act_123… [act_456…]` (checks the account; `--disconnect` unlinks).
+3. History: `php artisan meta:sync <client-slug> --since=2026-01-01`.
+4. Production cron: `* * * * * php artisan schedule:run`.
+Imported or typed-in Meta figures still win over the API for their days: a lower-ranked source's
+period that overlaps days a better source already gave is left out whole, so a bi-weekly export
+plus API days around it add up correctly. Runs are logged in `sync_runs`; failures show on
+Settings › Connections › Meta Ads.
+
+Meta "Ad Sales", "Ad Orders", CTR and CPC show only when Meta Ads results are synced, imported or typed in;
 Google/wetracked attribution has no agreed file layout yet and is not shown
 (reports/REPORTING-OPEN-QUESTIONS.md §6).
 

@@ -206,7 +206,7 @@ const trClass = computed(() =>
 function exportCsv() {
   downloadCsv(
     `${props.exportName}-${new Date().toISOString().slice(0, 10)}`,
-    visibleColumns.value,
+    visibleColumns.value.filter((c) => c.exportable !== false),
     sortedRows.value,
     props.childrenKey,
   )

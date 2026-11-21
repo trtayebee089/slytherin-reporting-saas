@@ -89,6 +89,36 @@ class SettingsController extends Controller
         return response()->json(new TeamMemberResource($service->updateUser($target, $data)));
     }
 
+    /** DELETE /settings/users/:id → { ok: true }. Permanent; their past work keeps their name. */
+    public function deleteUser(Request $request, SettingsService $service, string $id): JsonResponse
+    {
+        $service->deleteUser($this->manageable($request, $id), $request->user());
+
+        return response()->json(['ok' => true]);
+    }
+
+    /**
+     * POST /settings/users/:id/send-reset → { ok: true, kind: "reset" | "invite" }
+     * Active users get a password-reset email; invited users get their invitation again.
+     */
+    public function sendReset(Request $request, SettingsService $service, string $id): JsonResponse
+    {
+        return response()->json(['ok' => true, 'kind' => $service->sendReset($this->manageable($request, $id))]);
+    }
+
+    /** A user the requester may manage (not themselves; team leads cannot manage admins) */
+    private function manageable(Request $request, string $id): User
+    {
+        $actor = $request->user();
+        $target = User::query()->find($id);
+        abort_if(! $target, 404, 'User not found');
+        if (! Gate::forUser($actor)->allows('manage', $target)) {
+            throw new AuthorizationException($actor->is($target) ? 'Use your own profile to manage your account.' : 'You cannot manage this user.');
+        }
+
+        return $target;
+    }
+
     /** POST /settings/clients → Client (201) */
     public function createClient(CreateClientRequest $request, SettingsService $service): JsonResponse
     {

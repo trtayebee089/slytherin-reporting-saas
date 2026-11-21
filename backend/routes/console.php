@@ -4,10 +4,12 @@ use App\Actions\EvaluateAlerts;
 use App\Enums\Role;
 use App\Enums\UserStatus;
 use App\Models\Client;
+use App\Models\DataConnection;
 use App\Models\User;
+use App\Services\Integrations\Meta\MetaAdsSync;
+use App\Services\Integrations\Meta\MetaInsightsClient;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -55,7 +57,7 @@ Artisan::command('app:create-admin {email} {--name= : Display name} {--show-pass
         return 0;
     }
     // Default: no password is set or printed here; the admin chooses one through the emailed link
-    Password::broker('invites')->sendResetLink(['email' => $email]);
+    $user->sendInvite();
     $this->info("Admin $email invited. The set-password link was emailed".(config('mail.default') === 'log' ? ' (MAIL_MAILER=log: see storage/logs/laravel.log).' : '.'));
 })->purpose('Create an admin account that sets its own password via an emailed link (or --show-password)');
 
@@ -115,6 +117,89 @@ Artisan::command('app:purge-demo-data {--dry-run : Only report what would be del
     }
 })->purpose('Delete the demo clients, users and synthetic data the old demo seeder created');
 
+Artisan::command('meta:connect {client : Client slug} {accounts?* : Meta ad account IDs (act_123… or 123…)} {--disconnect : Unlink every ad account}', function (MetaInsightsClient $meta) {
+    $client = Client::query()->where('slug', $this->argument('client'))->first();
+    if (! $client) {
+        $this->error('No client with that slug.');
+
+        return 1;
+    }
+    $key = ['client_id' => $client->id, 'provider' => MetaAdsSync::PROVIDER];
+    if ($this->option('disconnect')) {
+        DataConnection::query()->updateOrCreate($key, ['status' => 'not_connected', 'accounts' => [], 'detail' => null]);
+        $this->info("Meta unlinked from {$client->name}. Days already synced stay in the reports.");
+
+        return 0;
+    }
+    if (! $meta->configured()) {
+        $this->error('Set META_ACCESS_TOKEN in .env first (a System User token with ads_read).');
+
+        return 1;
+    }
+    if (! $this->argument('accounts')) {
+        $this->error('Give at least one ad account ID.');
+
+        return 1;
+    }
+    $ids = [];
+    $rows = [];
+    try {
+        foreach ($this->argument('accounts') as $raw) {
+            $a = $meta->account(MetaInsightsClient::normalizeAccountId($raw));
+            $ids[] = $a['id'];
+            $rows[] = [$a['id'], $a['name'], $a['currency'], $a['timezone']];
+        }
+    } catch (Throwable $e) {
+        $this->error($e->getMessage());
+        $this->line('Check that the ad account is assigned to the System User (Business settings › System users › Assign assets).');
+
+        return 1;
+    }
+    $this->table(['Account', 'Name', 'Currency', 'Time zone'], $rows);
+    DataConnection::query()->updateOrCreate($key, ['status' => 'connected', 'accounts' => array_values(array_unique($ids)), 'detail' => null]);
+    $this->info("Linked to {$client->name}. Load history with: php artisan meta:sync {$client->slug} --since=YYYY-MM-DD");
+
+    return 0;
+})->purpose('Link a client to its Meta ad account(s) for the automatic Meta Ads sync');
+
+Artisan::command('meta:sync {client? : Client slug; every linked client when omitted} {--since= : First day (Y-m-d); default META_LOOKBACK_DAYS ago} {--until= : Last day (Y-m-d); default yesterday}', function (MetaAdsSync $sync, MetaInsightsClient $meta) {
+    if (! $meta->configured()) {
+        $this->warn('META_ACCESS_TOKEN is not set: nothing to sync.');
+
+        return 0;
+    }
+    foreach (['since', 'until'] as $opt) {
+        $v = $this->option($opt);
+        if ($v !== null && ! (preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && checkdate((int) substr($v, 5, 2), (int) substr($v, 8, 2), (int) substr($v, 0, 4)))) {
+            $this->error("--$opt must be a date like 2026-01-31.");
+
+            return 1;
+        }
+    }
+    if ($this->option('since') && $this->option('until') && $this->option('since') > $this->option('until')) {
+        $this->error('--since is after --until.');
+
+        return 1;
+    }
+    $query = Client::query()->whereIn('id', DataConnection::query()->where('provider', MetaAdsSync::PROVIDER)->select('client_id'));
+    if ($slug = $this->argument('client')) {
+        $query->where('slug', $slug);
+    }
+    $failed = 0;
+    foreach ($query->orderBy('name')->get() as $client) {
+        $r = $sync->sync($client, $this->option('since'), $this->option('until'));
+        match ($r['status']) {
+            'succeeded' => $this->info("{$client->name}: {$r['rows']} days synced ({$r['since']} → {$r['until']})"),
+            'skipped' => $this->line("{$client->name}: skipped. {$r['error']}"),
+            default => $this->error("{$client->name}: failed. {$r['error']}"),
+        };
+        $failed += $r['status'] === 'failed' ? 1 : 0;
+    }
+
+    return $failed ? 1 : 0;
+})->purpose('Fetch Meta Ads daily results into the Shopify report (re-fetches recent days for late attribution)');
+
 // Run with `php artisan schedule:work` locally, or a cron entry calling `schedule:run` in production
 Schedule::command('alerts:evaluate')->hourly()->withoutOverlapping();
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
+Schedule::command('meta:sync')->everyThreeHours()->withoutOverlapping();

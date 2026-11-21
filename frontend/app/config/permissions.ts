@@ -44,6 +44,9 @@ export const PERMISSIONS = [
   'feeder.cogs',
   'feeder.fees',
   'feeder.products',
+  // Target Planner: view targets and performance; create, edit and copy targets
+  'targets.view',
+  'targets.manage',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -78,5 +81,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'forecast.view',
     'alerts.view',
     'ask.view',
+    // Read-only targets; net profit stays hidden (no profit.view)
+    'targets.view',
   ],
 }

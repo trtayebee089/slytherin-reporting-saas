@@ -38,8 +38,8 @@ const MARKETPLACES: Array<{ value: MarketplaceFilter; label: string }> = [
 ]
 
 const initials = computed(() =>
-  form.name
-    .split(' ')
+  (form.name.trim() || form.email)
+    .split(/[ @]/)
     .map((w) => w[0])
     .join('')
     .slice(0, 2)
@@ -90,7 +90,7 @@ async function save() {
       <UFormField label="Full name" required>
         <UInput v-model="form.name" class="w-full" autocomplete="name" />
       </UFormField>
-      <UFormField label="Email" description="Managed by your sign-in provider.">
+      <UFormField label="Email" description="Change it under Sign-in & security below.">
         <UInput :model-value="form.email" disabled class="w-full" />
       </UFormField>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">

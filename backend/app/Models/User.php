@@ -5,14 +5,16 @@ namespace App\Models;
 use App\Enums\Permission;
 use App\Enums\Role;
 use App\Enums\UserStatus;
+use App\Notifications\InviteNotification;
+use App\Notifications\ResetPasswordNotification;
 use Database\Factories\UserFactory;
-use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Password;
 use Laravel\Sanctum\HasApiTokens;
 
 /**
@@ -114,15 +116,18 @@ class User extends Authenticatable
         return array_replace_recursive(self::DEFAULT_NOTIFICATIONS, $this->notification_prefs ?? []);
     }
 
-    /** Password reset and invitation links point at the front end, not at this API. */
+    /** "Forgot password" email. Invitations use InviteNotification (see sendInvite). */
     public function sendPasswordResetNotification($token): void
     {
-        ResetPassword::createUrlUsing(fn (self $user, string $token) => sprintf(
-            '%s?token=%s&email=%s',
-            config('zonalytics.password_reset_url'),
-            $token,
-            urlencode($user->email),
-        ));
-        $this->notify(new ResetPassword($token));
+        $this->notify(new ResetPasswordNotification($token));
+    }
+
+    /** Email a set-password invitation, with a token from the longer-lived "invites" broker. */
+    public function sendInvite(): string
+    {
+        return Password::broker('invites')->sendResetLink(
+            ['email' => $this->email],
+            fn (self $user, string $token) => $user->notify(new InviteNotification($token)),
+        );
     }
 }

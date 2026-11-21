@@ -5,6 +5,7 @@ namespace App\Services\Collaboration;
 use App\Enums\Marketplace;
 use App\Enums\Permission;
 use App\Enums\Role;
+use App\Mail\ClientReviewMail;
 use App\Models\ReviewComment;
 use App\Models\ReviewDocument;
 use App\Models\ReviewSection;
@@ -12,9 +13,11 @@ use App\Models\ReviewSectionVersion;
 use App\Models\User;
 use App\Support\HtmlSanitizer;
 use App\Support\Reporting\Calc;
+use App\Support\Reporting\DateRange;
 use App\Support\Reporting\Facts;
 use App\Support\Reporting\MetricsRepository;
 use App\Support\Reporting\ReportQuery;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -281,12 +284,28 @@ class ReviewService
         }
         $doc = $this->document($q, $type);
         $data = $this->get($q, $type);
-        $html = '<p>'.nl2br(e($message)).'</p>';
-        foreach ($data['sections'] as $s) {
-            $html .= '<h3>'.e($s['marketplace']).'</h3>'.HtmlSanitizer::clean($s['narrativeHtml']);
-        }
+        $sections = array_map(fn ($s) => [
+            'marketplace' => $s['marketplace'],
+            'currency' => $s['currency'],
+            'kpis' => $s['kpis'],
+            'narrativeHtml' => HtmlSanitizer::clean($s['narrativeHtml']),
+        ], $data['sections']);
+        $url = rtrim((string) config('zonalytics.frontend_url'), '/')."/reviews/$type?".http_build_query([
+            'client' => $q->client->slug, 'from' => $q->current->from, 'to' => $q->current->to,
+        ]);
         foreach ($recipients as $to) {
-            Mail::html($html, fn ($m) => $m->to($to)->subject($subject));
+            Mail::to($to)->send(new ClientReviewMail(
+                subjectLine: $subject,
+                messageText: $message,
+                typeLabel: $type === 'weekly' ? 'Weekly business review' : 'Monthly business review',
+                clientName: $q->client->name,
+                periodLabel: self::rangeLabel($q->current),
+                comparisonLabel: self::rangeLabel($q->previousOrDefault()),
+                sections: $sections,
+                senderName: trim((string) $user->name) ?: $user->email,
+                senderEmail: $user->email,
+                reviewUrl: $url,
+            ));
         }
         $doc->forceFill(['recipients' => $recipients])->save();
         $this->activity->log($q->client, $user, 'sent', "the $type review to ".count($recipients).' recipient'.(count($recipients) === 1 ? '' : 's'), 'i-lucide-send');
@@ -299,6 +318,21 @@ class ReviewService
     }
 
     /** ReviewSection with live numbers */
+    /** "Nov 10 – 16, 2026", "Oct 27 – Nov 2, 2026", "Dec 29, 2025 – Jan 4, 2026" */
+    private static function rangeLabel(DateRange $r): string
+    {
+        $from = CarbonImmutable::parse($r->from);
+        $to = CarbonImmutable::parse($r->to);
+        if ($from->isSameDay($to)) {
+            return $to->format('M j, Y');
+        }
+        if ($from->year !== $to->year) {
+            return $from->format('M j, Y').' – '.$to->format('M j, Y');
+        }
+
+        return $from->format('M j').' – '.($from->month === $to->month ? $to->format('j, Y') : $to->format('M j, Y'));
+    }
+
     private function sectionPayload(ReportQuery $q, ReviewSection $s): array
     {
         $mp = $s->marketplace;

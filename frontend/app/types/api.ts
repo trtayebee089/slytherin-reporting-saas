@@ -1000,7 +1000,7 @@ export interface TeamMember {
 export type ConnectionStatus = 'connected' | 'error' | 'not_connected'
 
 export interface DataConnection {
-  id: 'amazon_sp_api' | 'amazon_ads' | 'clickup' | 'google_sheets'
+  id: 'amazon_sp_api' | 'amazon_ads' | 'clickup' | 'google_sheets' | 'meta_ads'
   name: string
   description: string
   status: ConnectionStatus
@@ -1033,6 +1033,12 @@ export interface UserProfile {
   timezone: string
   avatarUrl: string | null
   defaultMarketplace: MarketplaceFilter
+}
+
+/** GET /account → the signed-in user's own settings (every role) */
+export interface AccountResponse {
+  profile: UserProfile
+  notifications: NotificationPrefs
 }
 
 /** GET /team/members → people work can be assigned to (alerts, tasks) */
@@ -1114,13 +1120,21 @@ export interface SaveProductRequest {
 export type ImportType =
   | 'marketplace_daily_metrics'
   | 'product_daily_metrics'
+  /** Sellerboard Orders report: order lines summed per ASIN and day into the per-ASIN facts */
+  | 'product_order_lines'
   | 'marketplace_period_metrics'
   | 'product_costs'
   | 'products'
   | 'shopify_daily_metrics'
   | 'shopify_period_costs'
 export type ImportSource =
-  'scale_insights' | 'sellerboard' | 'shopify' | 'template' | 'meta_ads' | 'generic'
+  | 'scale_insights'
+  | 'sellerboard'
+  | 'sellerboard_orders'
+  | 'shopify'
+  | 'template'
+  | 'meta_ads'
+  | 'generic'
 export type ImportStatus = 'uploaded' | 'preview_ready' | 'committed' | 'failed'
 export type ImportRowStatus =
   'valid' | 'invalid' | 'duplicate' | 'identical' | 'conflict' | 'imported' | 'replaced'
@@ -1423,4 +1437,399 @@ export interface ShopifyFinancialsEntry extends Required<ShopifyFinancialsInput>
 /** GET /data-feeder/shopify-financials → */
 export interface ShopifyFinancialsResponse {
   items: ShopifyFinancialsEntry[]
+}
+
+/* ───────────────────────────── Target Planner ───────────────────────────── */
+
+/** Metrics a monthly target can be set for (net profit needs `profit.view`) */
+export type TargetMetricKey =
+  'sales' | 'units' | 'orders' | 'adSpend' | 'adSales' | 'acos' | 'tacos' | 'netProfit'
+
+export interface TargetMetricDef {
+  key: TargetMetricKey
+  label: string
+  /** money in the plan's currency, count, or ratio (fraction: 0.25 = 25 %) */
+  kind: 'money' | 'count' | 'ratio'
+  /** sum: monthly target = sum of the periods; ratio: recomputed from numerator ÷ denominator */
+  aggregation: 'sum' | 'ratio'
+  /** higher is better, lower is better (ACOS, TACoS), or a budget to land on (ad spend) */
+  direction: 'higher' | 'lower' | 'budget'
+  numerator: TargetMetricKey | null
+  denominator: TargetMetricKey | null
+}
+
+/**
+ * achieved / ahead (green) · on_track (blue) · behind (amber) · at_risk (red) ·
+ * not_started, awaiting_data, no_target (neutral)
+ */
+export type TargetStatus =
+  | 'achieved'
+  | 'ahead'
+  | 'on_track'
+  | 'behind'
+  | 'at_risk'
+  | 'not_started'
+  | 'awaiting_data'
+  | 'no_target'
+
+/** upcoming: calendar not there yet; awaiting_data: started but no day with data yet */
+export type TargetPeriodState = 'upcoming' | 'awaiting_data' | 'in_progress' | 'completed'
+
+export interface TargetPeriod {
+  /** 1-based */
+  number: number
+  start: ISODate
+  end: ISODate
+  days: number
+}
+
+export interface TargetValue {
+  period: number
+  metric: TargetMetricKey
+  /** Money in the plan's currency, counts, or ratios as fractions */
+  value: number
+}
+
+export interface TargetPlan {
+  id: number
+  /** A marketplace code or ALL (ALL plans are in USD when several marketplaces roll up) */
+  marketplace: MarketplaceFilter
+  /** YYYY-MM */
+  month: string
+  currency: Currency
+  /** Last day of every period but the final one, e.g. [10, 20] */
+  periodEndDays: number[]
+  periods: TargetPeriod[]
+  targets: TargetValue[]
+  notes: string | null
+  createdBy: string | null
+  updatedBy: string | null
+  createdAt: ISODateTime | null
+  updatedAt: ISODateTime | null
+}
+
+/** GET /targets/plan?client&marketplace&month → */
+export interface TargetPlanResponse {
+  plan: TargetPlan | null
+  /** The plan's periods, or the default split of the month when there is no plan yet */
+  periods: TargetPeriod[]
+  currency: Currency
+  metrics: TargetMetricDef[]
+  canEdit: boolean
+  previousMonth: { month: string; hasTargets: boolean }
+}
+
+/** GET /targets/plans?client[&marketplace] → TargetPlanSummary[] (newest first) */
+export interface TargetPlanSummary {
+  id: number
+  marketplace: MarketplaceFilter
+  month: string
+  currency: Currency
+  targetCount: number
+  updatedBy: string | null
+  updatedAt: ISODateTime | null
+}
+
+export interface TargetValueInput {
+  period: number
+  metric: TargetMetricKey
+  /** null removes the target */
+  value: number | null
+}
+
+/** POST /targets/plans?client → TargetPlan (201; 409 when the month already has a plan) */
+export interface CreateTargetPlanRequest {
+  marketplace: MarketplaceFilter
+  month: string
+  /** Optional custom boundaries; default [10, 20] */
+  periodEndDays?: number[]
+  notes?: string | null
+  targets?: TargetValueInput[]
+  /** Stored with every logged change */
+  reason?: string | null
+}
+
+/** PUT /targets/plans/:id?client → TargetPlan. Unchanged values are not logged. */
+export interface UpdateTargetPlanRequest {
+  targets?: TargetValueInput[]
+  notes?: string | null
+  reason?: string | null
+}
+
+/** POST /targets/plans/copy?client → TargetPlan (201). `month` is the destination. */
+export interface CopyTargetsRequest {
+  marketplace: MarketplaceFilter
+  month: string
+  /** Scale additive targets by period length (ratios are copied unchanged) */
+  prorate?: boolean
+}
+
+export interface TargetChange {
+  id: number
+  at: ISODateTime | null
+  user: string
+  action: 'plan_created' | 'created' | 'updated' | 'removed' | 'copied'
+  period: number | null
+  metric: TargetMetricKey | null
+  oldValue: number | null
+  newValue: number | null
+  reason: string | null
+}
+
+export interface TargetNote {
+  id: number
+  at: ISODateTime | null
+  user: string
+  period: number | null
+  metric: TargetMetricKey | null
+  body: string
+}
+
+/** GET /targets/plans/:id/history?client → (newest first) */
+export interface TargetHistoryResponse {
+  changes: TargetChange[]
+  notes: TargetNote[]
+}
+
+/** POST /targets/plans/:id/notes?client → TargetNote (201) */
+export interface CreateTargetNoteRequest {
+  body: string
+  period?: number | null
+  metric?: TargetMetricKey | null
+}
+
+/**
+ * Target vs actual of one metric over a period or the month. Achievements are fractions
+ * (1.2 = 120 %). Target-dependent fields are null without a target; ratio metrics have no
+ * achievement, remaining or daily figures (see requiredRatio instead).
+ */
+export interface MetricPerformance {
+  metric: TargetMetricKey
+  target: number | null
+  /** Actual to date; for ratios numerator ÷ denominator (null when the denominator is 0) */
+  actual: number | null
+  /** actual ÷ target */
+  achievement: number | null
+  /** max(target − actual, 0) */
+  remaining: number | null
+  /** remaining ÷ remaining days (null when no days remain) */
+  requiredDaily: number | null
+  /** actual ÷ elapsed days */
+  currentDaily: number | null
+  /** current daily × total days (ratios: the ratio to date) */
+  projected: number | null
+  /** projected ÷ target */
+  projectedAchievement: number | null
+  /** target × elapsed ÷ total days (months: the sum over periods) */
+  expectedToDate: number | null
+  /** actual − expected to date (ratios: actual − target, in ratio points) */
+  variance: number | null
+  status: TargetStatus
+  /** Ratios only: what the rest of the period must run at to land on the target */
+  requiredRatio?: number | null
+  numerator?: number
+  denominator?: number
+}
+
+export interface PeriodPerformance {
+  period: TargetPeriod
+  state: TargetPeriodState
+  elapsedDays: number
+  remainingDays: number
+  /** Sales status when sales has a target, else the worst metric status */
+  status: TargetStatus
+  metrics: MetricPerformance[]
+}
+
+/** Additive metrics (ratios are derived from their cumulative parts) */
+export type TargetAdditiveKey = Exclude<TargetMetricKey, 'acos' | 'tacos'>
+
+/** One elapsed day of the month */
+export type TargetDailyRow = { date: ISODate; hasData: boolean } & Partial<
+  Record<TargetAdditiveKey, number>
+>
+
+/** GET /targets/performance?client&marketplace&month → */
+export interface TargetPerformanceResponse {
+  marketplace: MarketplaceFilter
+  month: string
+  currency: Currency
+  /** The plan was created in another currency (the client's marketplaces changed since) */
+  currencyMismatch: boolean
+  /** Last day counted as elapsed: yesterday in the client's timezone, or the last day with data */
+  asOf: ISODate | null
+  /** Today in the client's reporting timezone */
+  today: ISODate
+  timezone: string
+  /** Latest day with data across the selected marketplaces */
+  dataThrough: ISODate | null
+  /** When the underlying reporting data last changed (import or sync) */
+  lastUpdatedAt: ISODateTime | null
+  metrics: TargetMetricDef[]
+  plan: TargetPlan | null
+  summary: {
+    days: number
+    elapsedDays: number
+    remainingDays: number
+    state: TargetPeriodState
+    status: TargetStatus
+    metrics: MetricPerformance[]
+  }
+  periods: PeriodPerformance[]
+  daily: TargetDailyRow[]
+  canEdit: boolean
+}
+
+/** GET /targets/summary?client&marketplace&year → planned months of a year */
+export interface TargetSummaryResponse {
+  marketplace: MarketplaceFilter
+  year: number
+  currency: Currency
+  months: Array<{
+    month: string
+    planId: number | null
+    state: TargetPeriodState
+    status: TargetStatus
+    sales: MetricPerformance | null
+    netProfit: MetricPerformance | null
+  }>
+}
+
+/* ── Money Back (Sellerboard Money Back › Returns and › Lost & Damaged) ── */
+
+export type MoneyBackType = 'returns' | 'lost-damaged'
+export type MoneyBackCaseStatus =
+  'new' | 'case_opened' | 'reimbursed' | 'partially_reimbursed' | 'denied' | 'resolved' | 'excluded'
+export type MoneyBackMatch = 'asin' | 'sku' | 'title' | 'manual' | 'none'
+export type MoneyBackView = 'open' | 'claimable' | 'waiting' | 'closed' | 'lapsed' | 'all'
+
+export interface MoneyBackAmount {
+  value: number
+  count: number
+}
+
+/** GET /money-back/:type/summary?client&marketplace */
+export interface MoneyBackSummary {
+  currency: Currency
+  claimable: MoneyBackAmount & { units: number }
+  watching: MoneyBackAmount
+  inCase: MoneyBackAmount
+  recovered: MoneyBackAmount
+  denied: { count: number }
+  lapsed: MoneyBackAmount
+  /** Recovered ÷ value of closed cases (reimbursed, partly reimbursed, denied) */
+  recoveryRate: number | null
+  reportTotal: number
+  latestItems: number
+  unmatched: number
+  units: {
+    lost: number
+    damaged: number
+    found: number
+    reimbursed: number
+    missing: number
+  } | null
+  pipeline: Array<{ status: MoneyBackCaseStatus; count: number; value: number }>
+  byProduct: Array<{
+    asin: string | null
+    title: string
+    image: string | null
+    items: number
+    units: number
+    value: number
+  }>
+  byMonth: Array<{ month: string; items: number; value: number }>
+  lastImport: { id: number; fileName: string; at: string; by: string | null; rows: number } | null
+}
+
+export interface MoneyBackEvent {
+  date: string
+  transactionId: string
+  type: 'lost' | 'damaged' | 'found' | 'reimbursed' | null
+  units: number
+}
+
+export interface MoneyBackItem {
+  id: number
+  marketplace: MarketplaceCode | null
+  currency: Currency
+  product: {
+    id: number | null
+    asin: string | null
+    sku: string | null
+    /** As exported by Sellerboard */
+    name: string
+    catalogTitle: string | null
+    image: string | null
+    match: MoneyBackMatch
+  }
+  orderId: string | null
+  refundDate: string | null
+  orderDate: string | null
+  unitsSold: number | null
+  saleAmount: number | null
+  unitsToReturn: number | null
+  refundedAmount: number | null
+  unitsReceived: number | null
+  daysSinceClaim: number | null
+  reimbursedCash: number | null
+  reimbursedInventory: number | null
+  units: {
+    lost: number | null
+    damaged: number | null
+    found: number | null
+    reimbursed: number | null
+    missing: number | null
+  } | null
+  lastEventDate: string | null
+  events: MoneyBackEvent[]
+  estimatedAmount: number | null
+  reportStatus: string | null
+  caseStatus: MoneyBackCaseStatus
+  caseId: string | null
+  reimbursedAmount: number | null
+  comments: string | null
+  caseUpdatedBy: string | null
+  caseUpdatedAt: string | null
+  inLatestReport: boolean
+  firstSeenAt: string | null
+}
+
+export interface MoneyBackItemsResponse {
+  total: number
+  page: number
+  pageSize: number
+  items: MoneyBackItem[]
+}
+
+/** POST /money-back/:type/imports?client (multipart: file, dryRun, marketplace) */
+export interface MoneyBackImportResult {
+  dryRun: boolean
+  fileName: string
+  rows: number
+  items: number
+  new: number
+  updated: number
+  dropped: number
+  reportTotal: number
+  matched: { asin: number; sku: number; title: number }
+  unmatched: Array<{
+    asin: string | null
+    sku: string | null
+    name: string
+    rows: number
+    reason: string
+  }>
+  unmatchedRows: number
+  sameFileAsImport: number | null
+  importId: number | null
+}
+
+/** PATCH /money-back/items/:id?client */
+export interface MoneyBackItemPatch {
+  caseStatus?: MoneyBackCaseStatus
+  caseId?: string | null
+  reimbursedAmount?: number | null
+  comments?: string | null
+  productAsin?: string | null
 }

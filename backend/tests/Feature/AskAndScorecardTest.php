@@ -54,7 +54,8 @@ class AskAndScorecardTest extends ApiTestCase
         $res->assertJsonPath('scorecard.ranges.previous', ['from' => '2026-09-24', 'to' => '2026-10-07'])
             ->assertJsonPath('scorecard.ranges.lastYear', ['from' => '2025-10-08', 'to' => '2025-10-21']);
         $blocks = collect($res->json('scorecard.blocks'))->keyBy('marketplace');
-        $this->assertSame(['ALL', 'US', 'UK'], $blocks->keys()->all());
+        // One block per marketplace; no "All marketplaces" total (removed 12 Nov 2026)
+        $this->assertSame(['US', 'UK'], $blocks->keys()->all());
 
         $us = collect($blocks['US']['rows'])->keyBy('key');
         $this->assertEquals(1000, $us['sales']['current']);
@@ -75,8 +76,6 @@ class AskAndScorecardTest extends ApiTestCase
         $this->assertSame('GBP', $blocks['UK']['currency']);
         $this->assertEquals(100, $uk['sales']['current']);
         $this->assertNull($uk['sales']['previousChange']); // no UK sales in the previous window
-        // All marketplaces in USD: 1000 + 100 × 1.27
-        $this->assertEquals(1127, collect($blocks['ALL']['rows'])->firstWhere('key', 'sales')['current']);
     }
 
     public function test_scorecard_hides_profit_rows_from_client_viewers(): void

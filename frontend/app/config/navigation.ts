@@ -7,6 +7,8 @@ export interface NavItem {
   permission: Permission
   /** Key of a live counter shown as a badge (e.g. unread alerts) */
   badge?: 'alerts'
+  /** Sub-pages shown under a collapsible parent (the parent itself is not a page) */
+  children?: NavItem[]
 }
 
 export interface NavGroup {
@@ -55,6 +57,12 @@ export const NAVIGATION: NavGroup[] = [
         to: '/launches',
         permission: 'launches.view',
       },
+      {
+        label: 'Target Planner',
+        icon: 'i-lucide-target',
+        to: '/targets',
+        permission: 'targets.view',
+      },
     ],
   },
   {
@@ -76,7 +84,29 @@ export const NAVIGATION: NavGroup[] = [
   },
   {
     label: 'Money',
-    items: [{ label: 'Profit', icon: 'i-lucide-wallet', to: '/profit', permission: 'profit.view' }],
+    items: [
+      { label: 'Profit', icon: 'i-lucide-wallet', to: '/profit', permission: 'profit.view' },
+      {
+        label: 'Money Back',
+        icon: 'i-lucide-hand-coins',
+        to: '/money-back',
+        permission: 'profit.view',
+        children: [
+          {
+            label: 'Returns',
+            icon: 'i-lucide-undo-2',
+            to: '/money-back/returns',
+            permission: 'profit.view',
+          },
+          {
+            label: 'Lost & Damaged',
+            icon: 'i-lucide-package-x',
+            to: '/money-back/lost-damaged',
+            permission: 'profit.view',
+          },
+        ],
+      },
+    ],
   },
   {
     label: 'Insights',
@@ -130,6 +160,9 @@ export const NAVIGATION: NavGroup[] = [
 export function permissionForPath(path: string): Permission | undefined {
   for (const group of NAVIGATION) {
     for (const item of group.items) {
+      for (const child of item.children ?? []) {
+        if (path === child.to || path.startsWith(`${child.to}/`)) return child.permission
+      }
       if (path === item.to || path.startsWith(`${item.to}/`)) return item.permission
     }
   }

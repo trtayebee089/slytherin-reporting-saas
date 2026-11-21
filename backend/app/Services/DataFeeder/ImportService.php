@@ -12,6 +12,7 @@ use App\Support\Import\FormulaValue;
 use App\Support\Import\SheetReader;
 use App\Support\Import\UploadInspector;
 use App\Support\Import\ValueParser;
+use App\Support\Reporting\ShopifyReport;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -356,6 +357,7 @@ class ImportService
                 }
                 break;
             case 'product_daily_metrics':
+            case 'product_order_lines':
                 if (! $batch->market || ! isset($markets[$batch->market])) {
                     $errors['market'] = 'Choose the marketplace this file covers.';
                 } elseif (! in_array($batch->market, $batch->client->marketplaceCodes(), true)) {
@@ -487,6 +489,27 @@ class ImportService
 
                 continue;
             }
+            if (! $errors && $batch->import_type === 'product_order_lines' && isset($seenKeys[$key])) {
+                // Order lines: the product's day is the sum of its lines; orders counts distinct order numbers
+                $earlier = &$rows[$seenKeys[$key]];
+                foreach (self::ORDER_LINE_SUMS as $f) {
+                    $earlier['values'][$f] = is_int($earlier['values'][$f]) && is_int($record[$f])
+                        ? $earlier['values'][$f] + $record[$f]
+                        : bcadd((string) $earlier['values'][$f], (string) $record[$f], 2);
+                }
+                $orders = array_values(array_unique([...$earlier['values']['order_numbers'], ...$record['order_numbers']]));
+                $earlier['values']['order_numbers'] = $orders;
+                $earlier['values']['orders'] = count($orders);
+                $earlier['values']['lines'] = ($earlier['values']['lines'] ?? 1) + 1;
+                $earlier['warnings'] = array_values(array_filter($earlier['warnings'], fn ($w) => ! str_starts_with($w, 'Sum of ')));
+                $earlier['warnings'][] = "Sum of {$earlier['values']['lines']} order lines for this ASIN and day";
+                $earlierRow = $earlier['row'];
+                unset($earlier);
+                $rows[] = ['row' => $n, 'status' => 'replaced', 'key' => $key, 'values' => $record, 'source' => $source, 'errors' => [],
+                    'warnings' => array_merge($warnings, ["Added into row $earlierRow (same ASIN and day)"])];
+
+                continue;
+            }
             if (! $errors && $adSet !== null && ! isset($seenKeys[$key])) {
                 $adSets[$key] = [$adSet];
             }
@@ -532,14 +555,20 @@ class ImportService
      */
     private function replaces(ImportBatch $batch): bool
     {
-        return in_array($batch->import_type, ['marketplace_daily_metrics', 'product_daily_metrics', 'marketplace_period_metrics', 'shopify_daily_metrics', 'shopify_period_costs'], true);
+        return in_array($batch->import_type, ['marketplace_daily_metrics', 'product_daily_metrics', 'product_order_lines', 'marketplace_period_metrics', 'shopify_daily_metrics', 'shopify_period_costs'], true);
+    }
+
+    /** Imports stored as per-ASIN daily facts (daily_product_metrics) */
+    private static function isProductFacts(ImportBatch $batch): bool
+    {
+        return in_array($batch->import_type, ['product_daily_metrics', 'product_order_lines'], true);
     }
 
     private function keyLabel(ImportBatch $batch): string
     {
         return match ($batch->import_type) {
             'marketplace_daily_metrics' => 'marketplace and date',
-            'product_daily_metrics' => 'ASIN, marketplace and date',
+            'product_daily_metrics', 'product_order_lines' => 'ASIN, marketplace and date',
             'marketplace_period_metrics' => 'marketplace and period',
             'shopify_daily_metrics' => 'day',
             'shopify_period_costs' => 'period',
@@ -594,6 +623,35 @@ class ImportService
                 $record['exported_ratios'] = $this->exportedRatios('marketplace_daily_metrics', $v);
 
                 return ["{$batch->market}|{$v['start_date']}", $record, $warnings];
+
+            case 'product_order_lines':
+                foreach (['units', 'refund_units'] as $count) {
+                    if (($v[$count] ?? 0) < 0) {
+                        throw new InvalidArgumentException(config("data_feeder.types.product_order_lines.fields.$count.label").' cannot be negative');
+                    }
+                }
+                // Sellerboard appends " / Price: 153,99" to the product name
+                $title = isset($v['title']) ? trim((string) preg_replace('~\s*/\s*Price:.*$~u', '', $v['title'])) : null;
+                // "114-5211612-2574636 / Shipped / COG: 63,67 / FBA" → the order id
+                $order = trim(explode('/', (string) $v['order_number'])[0]);
+                // Costs are amounts spent: Sellerboard shows them as negative numbers
+                $cost = fn (string $f) => self::cents(ltrim((string) ($v[$f] ?? '0'), '-'));
+                $record = [
+                    'market' => $batch->market, 'currency' => $batch->currency ?: $markets[$batch->market], 'date' => $v['order_date'],
+                    'asin' => $v['asin'], 'parent_asin' => null, 'sku' => $v['sku'] ?? null, 'title' => $title ?: null, 'unattributed' => false,
+                    'units' => (int) ($v['units'] ?? 0), 'refund_units' => (int) ($v['refund_units'] ?? 0),
+                    'sales' => self::cents($v['sales'] ?? 0),
+                    'promotion_value' => $cost('promotion_value'),
+                    'refunds' => $cost('refund_cost'),
+                    // One combined figure: stored as FBA fees with referral 0, so nothing is counted twice
+                    'referral_fees' => '0.00',
+                    'fba_fees' => $cost('amazon_fees'),
+                    'cogs' => $cost('cost_of_goods'),
+                    'profits' => self::cents($v['profits'] ?? 0),
+                    'order_numbers' => [$order], 'orders' => 1,
+                ];
+
+                return [$batch->market.'|'.$v['asin'].'|'.$v['order_date'], $record, $warnings];
 
             case 'product_daily_metrics':
                 if (($v['end_date'] ?? null) !== null && $v['end_date'] !== $v['start_date']) {
@@ -703,6 +761,17 @@ class ImportService
                 if (! $any) {
                     throw new InvalidArgumentException('No amounts in this row');
                 }
+                // Costs are amounts spent: Sellerboard exports them as negative numbers
+                $flipped = [];
+                foreach (ShopifyReport::COST_COLUMNS as $f) {
+                    if ($record[$f] !== null && (float) $record[$f] < 0) {
+                        $record[$f] = abs((float) $record[$f]);
+                        $flipped[] = config("data_feeder.types.shopify_period_costs.fields.$f.label");
+                    }
+                }
+                if ($flipped) {
+                    $warnings[] = 'Negative costs read as amounts spent: '.implode(', ', $flipped);
+                }
 
                 return ["$start|$end", $record, $warnings];
 
@@ -774,6 +843,12 @@ class ImportService
         'ppc_units' => 'ppc_units', 'impressions' => 'ppc_impressions', 'clicks' => 'ppc_clicks', 'payout' => 'payout', 'profits' => 'profits',
     ];
 
+    /** Columns an order-lines import writes (everything else in the row, e.g. ads and sessions, is kept) */
+    private const ORDER_LINE_COLUMNS = ['sales', 'units', 'orders', 'refund_units', 'refunds', 'promotion_value', 'referral_fees', 'fba_fees', 'cogs', 'profits'];
+
+    /** Order-line values added up per ASIN and day */
+    private const ORDER_LINE_SUMS = ['sales', 'units', 'refund_units', 'refunds', 'promotion_value', 'fba_fees', 'cogs', 'profits'];
+
     /** Fact columns the reports sum (NOT NULL in daily_product_metrics) */
     private const PRODUCT_FACTS_NOT_NULL = [
         'sales', 'units', 'orders', 'sessions', 'refunds', 'referral_fees', 'fba_fees', 'cogs', 'ad_spend', 'ad_sales', 'ad_orders', 'impressions', 'clicks',
@@ -805,6 +880,14 @@ class ImportService
     /** An import row's values in the shape of its fact table */
     private function storedRow(ImportBatch $batch, array $values): array
     {
+        if ($batch->import_type === 'product_order_lines') {
+            $row = ['marketplace' => $values['market'], 'currency' => $values['currency'], 'date' => $values['date']];
+            foreach (self::ORDER_LINE_COLUMNS as $column) {
+                $row[$column] = $values[$column];
+            }
+
+            return $row;
+        }
         if ($batch->import_type !== 'product_daily_metrics') {
             return $values;
         }
@@ -906,7 +989,7 @@ class ImportService
                 continue;
             }
             $existing = $this->existing($batch, array_map(fn ($i) => $rows[$i]['values'], $chunk));
-            if ($batch->import_type === 'product_daily_metrics') {
+            if (self::isProductFacts($batch)) {
                 $known = Product::query()->where('client_id', $batch->client_id)
                     ->whereIn('asin', array_values(array_unique(array_filter(array_map(fn ($i) => $rows[$i]['values']['asin'], $chunk)))))
                     ->pluck('is_parent', 'asin')->all();
@@ -964,6 +1047,7 @@ class ImportService
                 }
                 break;
             case 'product_daily_metrics':
+            case 'product_order_lines':
                 $dates = array_values(array_unique(array_column($records, 'date')));
                 $asins = array_values(array_unique(array_filter(array_column($records, 'asin'))));
                 $names = array_values(array_unique(array_column(array_filter($records, fn ($r) => $r['unattributed']), 'title')));
@@ -1022,6 +1106,7 @@ class ImportService
         $fields = match ($batch->import_type) {
             'product_costs' => ['unit_cost', 'currency', 'supplier_cost'],
             'product_daily_metrics' => [...array_keys(self::PRODUCT_FACTS), 'exported_ratios'],
+            'product_order_lines' => self::ORDER_LINE_COLUMNS,
             default => array_diff(array_keys($record), ['market', 'date', 'period_start', 'period_end']),
         };
         $diff = [];
@@ -1129,7 +1214,7 @@ class ImportService
                                 ], $user, 'import', $batch);
                             } else {
                                 $record = $this->storedRow($batch, $row->values);
-                                if ($batch->import_type === 'product_daily_metrics' && ! $row->values['unattributed']) {
+                                if (self::isProductFacts($batch) && ! $row->values['unattributed']) {
                                     try {
                                         $record['product_id'] = $this->catalogProduct($batch, $row->values, $user)->id;
                                     } catch (ValidationException $e) {

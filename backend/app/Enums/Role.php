@@ -54,6 +54,8 @@ enum Role: string
                 Permission::ForecastView,
                 Permission::AlertsView,
                 Permission::AskView,
+                // Targets and their performance, read-only (net profit stays hidden: no profit.view)
+                Permission::TargetsView,
             ],
         };
     }

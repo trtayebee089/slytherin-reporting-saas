@@ -111,6 +111,8 @@ final class ShopifyCostsTemplate
             ['Rules', $bold],
             ['The periods are the dashboard\'s bi-weeks (Thursday to Wednesday). Keep these dates so the figures line up with the report; you may add rows for other periods or single days.', null],
             ['Rows you leave without amounts are skipped. A blank cell means "not known", not zero: type 0 when a cost really was zero.', null],
+            ['Costs may be typed as positive or negative numbers (as Sellerboard shows them); either way they are subtracted from Shopify Sales.', null],
+            ['The report shows a period\'s costs only when the dates you pick on the dashboard cover the whole period, e.g. pick a custom range from Period start to Period end.', null],
             ['Contribution profit only counts when all eight cost and sales columns (Shopify Sales to MCF) are filled for the period.', null],
             ['Importing the same period again replaces its figures. Figures typed in on the Shopify Financials page take priority over this template.', null],
             ['The "Contribution profit" column is a check while you fill in (Shopify Sales minus the seven costs); the dashboard works it out again and ignores this column.', null],

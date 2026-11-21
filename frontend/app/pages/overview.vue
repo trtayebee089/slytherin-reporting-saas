@@ -1,6 +1,9 @@
 <script setup lang="ts">
 useHead({ title: 'Overview' })
 
+/** "Needs attention" and "Ready for Thursday" are hidden for now (client request, 12 Nov 2026) */
+const SHOW_ATTENTION_CARDS = false
+
 const filters = useFiltersStore()
 const periodLabel = usePeriodLabel()
 const { data, pending, error, refresh } = useOverview()
@@ -201,8 +204,8 @@ const totalsLine = computed(() => {
         </SectionCard>
       </div>
 
-      <!-- Attention + checklist -->
-      <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+      <!-- Attention + checklist: hidden on request (12 Nov 2026); set SHOW_ATTENTION_CARDS to bring back -->
+      <div v-if="SHOW_ATTENTION_CARDS" class="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <SectionCard
           title="Needs attention"
           description="Open alerts across inventory, ads, compliance and ClickUp"
