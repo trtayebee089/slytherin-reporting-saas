@@ -156,6 +156,45 @@ return [
             'ignored' => ['Sellable Quota', 'Shipping', 'Gross profit', 'Expenses', 'Margin', 'ROI', 'Coupon', 'Comment'],
         ],
 
+        /*
+        | Sellerboard "Products" report (Dashboard › Products, exported): one row per product (SKU)
+        | for a date range, no order numbers. The team's file stacks many ranges in one CSV, each block
+        | starting with a repeated header row that carries its range ("Aug 2026*" = the whole month).
+        | SKU rows of one ASIN are summed; each ASIN's range is spread evenly over its days into
+        | daily_product_metrics. Where ranges overlap, a day is taken from the range matching a
+        | target period (1–10, 11–20, 21–end), else the shortest, else the later block (26 Nov 2026).
+        */
+        'product_period_report' => [
+            'label' => 'Product report (per product, for a date range)',
+            'table' => 'daily_product_metrics',
+            'period' => 'row_date',
+            'requires' => ['market'],
+            'fields' => [
+                // Text: a block may give a month ("Aug 2026*") instead of a date
+                'start_date' => ['type' => 'text', 'required' => true, 'label' => 'Start date', 'aliases' => ['Start Date', 'From']],
+                'end_date' => ['type' => 'text', 'required' => true, 'label' => 'End date', 'aliases' => ['End Date', 'To']],
+                'asin' => ['type' => 'asin', 'required' => true, 'label' => 'ASIN', 'aliases' => ['ASIN']],
+                'sku' => ['type' => 'text', 'required' => false, 'label' => 'SKU', 'aliases' => ['SKU']],
+                'title' => ['type' => 'text', 'required' => false, 'label' => 'Product name', 'aliases' => ['Product', 'Product Name', 'Title']],
+                'units' => $int + ['required' => false, 'label' => 'Units', 'aliases' => ['Units']],
+                'refund_units' => $int + ['required' => false, 'label' => 'Refunded units', 'aliases' => ['Refunds']],
+                'sales' => $money + ['required' => false, 'label' => 'Sales', 'aliases' => ['Sales']],
+                'promotion_value' => $money + ['required' => false, 'label' => 'Promo', 'aliases' => ['Promo', 'Promotion']],
+                'ad_spend' => $money + ['required' => false, 'label' => 'Ad spend (all ads)', 'aliases' => ['Ads', 'Advertising', 'Advertising cost']],
+                'refund_cost' => $money + ['required' => false, 'label' => 'Refund cost', 'aliases' => ['Refund cost', 'Refund сost', 'Refund Cost']],
+                'amazon_fees' => $money + ['required' => false, 'label' => 'Amazon fees (referral + FBA)', 'aliases' => ['Amazon fees', 'Amazon Fees']],
+                'cost_of_goods' => $money + ['required' => false, 'label' => 'Cost of goods', 'aliases' => ['Cost of Goods', 'COGS']],
+                'profits' => $money + ['required' => false, 'label' => 'Net profit (as exported)', 'aliases' => ['Net profit', 'Net Profit']],
+                'payout' => $money + ['required' => false, 'label' => 'Estimated payout', 'aliases' => ['Estimated payout', 'Payout']],
+                'sessions' => $int + ['required' => false, 'label' => 'Sessions', 'aliases' => ['Sessions']],
+            ],
+            'ignored' => [
+                'Sponsored products (PPC)', 'Sponsored Display', 'Sponsored brands (HSA)', 'Sponsored Brands Video', 'Full-Funnel ads',
+                'Google ads', 'Facebook ads', '% Refunds', 'Sellable Quota', 'Shipping', 'Gross profit', 'Expenses', 'Margin', 'ROI',
+                'BSR', 'Real ACOS', 'Unit Session Percentage', 'Average Sales Price',
+            ],
+        ],
+
         // Marketplace totals for an explicit period (Sellerboard country totals)
         'marketplace_period_metrics' => [
             'label' => 'Marketplace period totals',
@@ -311,6 +350,12 @@ return [
             'types' => ['product_order_lines'],
             'header_markers' => ['Order number', 'Order date', 'ASIN'],
             'note' => 'Sellerboard › Orders, exported as CSV or XLSX (one row per order line, e.g. the bi-weekly report\'s "C.Profit" tab). Choose the marketplace. Lines are added up per ASIN and day; Units, Sales, Promo, Refunds, Refund cost, Amazon fees, Cost of Goods and Net profit are imported (costs as positive amounts). Ad spend and sessions stored from Scale Insights are kept. Re-importing replaces those columns for the days in the file.',
+        ],
+        'sellerboard_products' => [
+            'label' => 'Sellerboard Products report',
+            'types' => ['product_period_report'],
+            'header_markers' => ['Start Date', 'End Date', 'ASIN'],
+            'note' => 'The Product Performance CSV (Sellerboard › Dashboard › Products): date-range blocks stacked in one file, each opened by a header row with its range ("Aug 2026*" = the whole month). Choose the marketplace. A parent total row (no SKU, or a parent ASIN in the catalog) is skipped and names the parent of the SKU rows below it; SKU rows are summed per ASIN. Each range is spread evenly over its days; where ranges overlap, a day comes from the 1–10 / 11–20 / 21–end block, else the shortest range. Units, Sales, Promo, Ads, Refunds, Refund cost, Amazon fees, Cost of Goods (a positive amount is a credit), Net profit, Estimated payout and Sessions are imported. Re-importing replaces those columns for the days in the file.',
         ],
         'shopify' => [
             'label' => 'Shopify',

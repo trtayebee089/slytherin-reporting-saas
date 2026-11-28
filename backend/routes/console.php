@@ -199,6 +199,125 @@ Artisan::command('meta:sync {client? : Client slug; every linked client when omi
     return $failed ? 1 : 0;
 })->purpose('Fetch Meta Ads daily results into the Shopify report (re-fetches recent days for late attribution)');
 
+/*
+| Sample Target Planner data for trying the parent breakdown: account targets (sales, units,
+| ad spend, TACoS) and a forecast for every parent of the catalog, sized from last year's same
+| period (or the previous days when last year is empty) with random growth. Forecasts are
+| marked source=demo; --clear removes them again (account targets stay, edit them on the page).
+*/
+Artisan::command('targets:demo {client : Client slug} {month : YYYY-MM} {--marketplace=ALL : ALL or a marketplace code} {--clear : Remove the demo forecasts instead}', function (
+    \App\Services\Targets\TargetPlanService $plans,
+    \App\Services\Targets\TargetPerformanceService $tracker,
+    \App\Services\Targets\TargetBreakdownService $breakdown,
+    \App\Support\Reporting\MetricsRepository $metrics,
+) {
+    $client = Client::query()->where('slug', $this->argument('client'))->first();
+    if (! $client) {
+        $this->error('No client with that slug.');
+
+        return 1;
+    }
+    if (! preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/', (string) $this->argument('month'))) {
+        $this->error('Month must be YYYY-MM.');
+
+        return 1;
+    }
+    $mp = strtoupper((string) $this->option('marketplace'));
+    [$year, $month] = \App\Support\Targets\PeriodSchedule::parseMonth($this->argument('month'));
+    $plan = $plans->find($client, $mp, $year, $month);
+
+    if ($this->option('clear')) {
+        $n = $plan ? \App\Models\TargetParentValue::query()->where('target_plan_id', $plan->id)->where('source', 'demo')->delete() : 0;
+        $this->info("Removed $n demo forecast values.");
+
+        return 0;
+    }
+
+    $admin = User::query()->where('role', Role::Admin)->orderBy('id')->first();
+    if (! $admin) {
+        $this->error('An admin user is needed to own the plan.');
+
+        return 1;
+    }
+    $scope = $tracker->scope($client, $mp);
+    $periods = \App\Support\Targets\PeriodSchedule::periods($year, $month);
+    $ly = fn (string $d) => \Carbon\CarbonImmutable::parse($d)->subYearNoOverflow()->toDateString();
+
+    // Account base per period: last year's same days, else the days right before the month
+    $base = [];
+    foreach ($periods as $p) {
+        $f = $metrics->totals($scope, new \App\Support\Reporting\DateRange($ly($p['start']), $ly($p['end'])));
+        if ($f['sales'] <= 0) {
+            $from = \Carbon\CarbonImmutable::parse($periods[0]['start'])->subDays($p['days'])->toDateString();
+            $f = $metrics->totals($scope, new \App\Support\Reporting\DateRange($from, \Carbon\CarbonImmutable::parse($periods[0]['start'])->subDay()->toDateString()));
+        }
+        if ($f['sales'] <= 0) {
+            $f = array_merge(\App\Support\Reporting\Facts::empty(), ['sales' => 25000, 'units' => 500, 'adSpend' => 5000, 'sessions' => 6000, 'referralFees' => 3750, 'fbaFees' => 3500, 'refunds' => 900, 'cogs' => 6000, 'promo' => 300]);
+        }
+        $base[$p['number']] = $f;
+    }
+
+    // Account targets: a little above the base
+    $targets = [];
+    foreach ($base as $n => $f) {
+        $sales = round($f['sales'] * 1.15, 2);
+        $ad = round($f['adSpend'] * 1.05, 2);
+        $targets[] = ['period' => $n, 'metric' => 'sales', 'value' => $sales];
+        $targets[] = ['period' => $n, 'metric' => 'units', 'value' => round($f['units'] * 1.1)];
+        $targets[] = ['period' => $n, 'metric' => 'adSpend', 'value' => $ad];
+        $targets[] = ['period' => $n, 'metric' => 'tacos', 'value' => $sales > 0 ? round($ad / $sales, 4) : 0.2];
+    }
+    $data = ['marketplace' => $mp, 'month' => $this->argument('month'), 'targets' => $targets, 'reason' => 'Demo targets (targets:demo)'];
+    $plan = $plan ? $plans->update($plan, $admin, $data) : $plans->create($client, $admin, $data);
+
+    // Parent forecasts: a stable random share of the account base each, with its own growth
+    $parents = $breakdown->catalogParents($client, $scope->marketplaces);
+    if (! $parents) {
+        $this->warn('No products are listed in this marketplace scope; only account targets were set.');
+
+        return 0;
+    }
+    $weights = [];
+    foreach ($parents as $key) {
+        mt_srand(crc32($key));
+        $weights[$key] = (mt_rand(5, 100) / 100) ** 3;
+    }
+    $total = array_sum($weights);
+    \App\Models\TargetParentValue::query()->where('target_plan_id', $plan->id)->where('source', 'demo')->delete();
+    $rows = [];
+    $now = now();
+    foreach ($weights as $key => $w) {
+        mt_srand(crc32($key.'g'));
+        $g = mt_rand(95, 125) / 100;
+        $gAd = mt_rand(90, 120) / 100;
+        foreach ($base as $n => $f) {
+            $share = $w / $total;
+            $values = [
+                'sales' => $f['sales'] * $share * $g,
+                'units' => round($f['units'] * $share * $g),
+                'promo' => $f['promo'] * $share * $g,
+                'refunds' => $f['refunds'] * $share,
+                'amazonFees' => ($f['referralFees'] + $f['fbaFees'] + $f['storage']) * $share * $g,
+                'cogs' => $f['cogs'] * $share * $g,
+                'adSpend' => $f['adSpend'] * $share * $gAd,
+                'sessions' => round($f['sessions'] * $share * $g),
+            ];
+            foreach ($values as $metric => $value) {
+                $rows[] = [
+                    'target_plan_id' => $plan->id, 'parent_asin' => $key, 'period_number' => $n, 'metric' => $metric,
+                    'value' => round($value, 4), 'source' => 'demo', 'updated_by' => $admin->id, 'created_at' => $now, 'updated_at' => $now,
+                ];
+            }
+        }
+    }
+    foreach (array_chunk($rows, 500) as $chunk) {
+        \App\Models\TargetParentValue::query()->upsert($chunk, ['target_plan_id', 'parent_asin', 'period_number', 'metric'], ['value', 'source', 'updated_by', 'updated_at']);
+    }
+    $this->info(sprintf('Plan #%d (%s %s): account targets set, %d parents forecast (%d values).', $plan->id, $mp, $this->argument('month'), count($parents), count($rows)));
+
+    return 0;
+})->purpose('Fill a Target Planner month with sample targets and parent forecasts (demo data)');
+
 // Run with `php artisan schedule:work` locally, or a cron entry calling `schedule:run` in production
 Schedule::command('alerts:evaluate')->hourly()->withoutOverlapping();
 Schedule::command('sanctum:prune-expired --hours=24')->daily();

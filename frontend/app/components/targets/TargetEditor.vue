@@ -27,7 +27,7 @@ function initial(): Record<string, string> {
   return out
 }
 
-const draft = ref<Record<string, string>>({})
+const draft = ref<Record<string, string | number>>({})
 const notes = ref('')
 const reason = ref('')
 watch(
@@ -40,8 +40,12 @@ watch(
   { immediate: true },
 )
 
-const toValue_ = (def: TargetMetricDef, raw: string | undefined): number | null => {
-  if (raw === undefined || raw.trim() === '') return null
+/** Number inputs hand back numbers once edited, strings until then: compare as text */
+const text = (raw: string | number | null | undefined): string =>
+  raw === undefined || raw === null ? '' : String(raw).trim()
+
+const toValue_ = (def: TargetMetricDef, raw: string | number | undefined): number | null => {
+  if (text(raw) === '') return null
   const n = Number(raw)
   if (!Number.isFinite(n)) return null
   return def.kind === 'ratio' ? n / 100 : n
@@ -52,7 +56,7 @@ const errors = computed(() => {
   for (const def of props.data.metrics) {
     for (const p of props.data.periods) {
       const raw = draft.value[k(p.number, def.key)]
-      if (raw === undefined || raw.trim() === '') continue
+      if (text(raw) === '') continue
       const n = Number(raw)
       if (!Number.isFinite(n)) out[k(p.number, def.key)] = 'Enter a number'
       else if (def.kind === 'ratio' && (n <= 0 || n > 1000))

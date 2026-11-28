@@ -19,7 +19,31 @@ use Illuminate\Validation\ValidationException;
  */
 final class MoneyBackService
 {
-    public const CASE_STATUSES = ['new', 'case_opened', 'reimbursed', 'partially_reimbursed', 'denied', 'resolved', 'excluded'];
+    /**
+     * Case statuses ("Reimbursement Status" in the team's sheet). new = still to file.
+     * Returns-only outcomes: wait_60_days, returnless_resolution, partial_refund.
+     */
+    public const CASE_STATUSES = [
+        'new', 'case_opened', 'wait_60_days',
+        'reimbursed', 'partially_reimbursed', 'quantity_reimbursed',
+        'inventory_found', 'returnless_resolution', 'partial_refund',
+        'denied', 'resolved', 'excluded',
+    ];
+
+    /** Statuses where Amazon paid (cash or units) */
+    public const RECOVERED = ['reimbursed', 'partially_reimbursed', 'quantity_reimbursed'];
+
+    /** Statuses that end a claim without anything left to file */
+    public const CLOSED = ['reimbursed', 'partially_reimbursed', 'quantity_reimbursed', 'inventory_found',
+        'returnless_resolution', 'partial_refund', 'denied', 'resolved', 'excluded'];
+
+    /** "Status" column of the sheet: what happened to the unit */
+    public const DISPOSITIONS = ['sellable', 'unsellable', 'customer_damaged', 'defective', 'carrier_damaged'];
+
+    private static function sqlList(array $v): string
+    {
+        return "'".implode("','", $v)."'";
+    }
 
     /** Amazon order id prefix → marketplace */
     private const ORDER_PREFIX = [
@@ -201,7 +225,7 @@ final class MoneyBackService
             return ['case_status' => 'reimbursed', 'reimbursed_amount' => $amount];
         }
 
-        return ['case_status' => ($rec['units_reimbursed'] ?? 0) > 0 ? 'reimbursed' : 'resolved'];
+        return ['case_status' => ($rec['units_reimbursed'] ?? 0) > 0 ? 'reimbursed' : 'inventory_found'];
     }
 
     /* ───────────────────────────── Reading ───────────────────────────── */
@@ -228,7 +252,9 @@ final class MoneyBackService
         $fx = self::fx($market);
         $waiting = "i.report_status = 'Waiting'";
         $claimable = "i.case_status = 'new' AND i.in_latest_report = 1 AND COALESCE(i.estimated_amount,0) > 0 AND NOT ($waiting)";
-        $closed = "i.case_status IN ('reimbursed','partially_reimbursed','denied')";
+        $recoveredIn = self::sqlList(self::RECOVERED);
+        // Recovery rate base: claims Amazon decided on (paid or denied)
+        $closed = 'i.case_status IN ('.self::sqlList([...self::RECOVERED, 'denied']).')';
         $value = $type === ReportParser::RETURNS ? 'COALESCE(i.estimated_amount, i.refunded_amount, 0)' : 'COALESCE(i.estimated_amount, 0)';
 
         $t = $this->base($client, $type, $market)->selectRaw("
@@ -236,10 +262,11 @@ final class MoneyBackService
             SUM(CASE WHEN $claimable THEN 1 ELSE 0 END) AS claimable_n,
             SUM(CASE WHEN i.case_status = 'new' AND i.in_latest_report = 1 AND $waiting THEN COALESCE(i.refunded_amount,0) * $fx ELSE 0 END) AS watching,
             SUM(CASE WHEN i.case_status = 'new' AND i.in_latest_report = 1 AND $waiting THEN 1 ELSE 0 END) AS watching_n,
-            SUM(CASE WHEN i.case_status = 'case_opened' THEN $value * $fx ELSE 0 END) AS in_case,
-            SUM(CASE WHEN i.case_status = 'case_opened' THEN 1 ELSE 0 END) AS in_case_n,
-            SUM(CASE WHEN i.case_status IN ('reimbursed','partially_reimbursed') THEN COALESCE(i.reimbursed_amount,0) * $fx ELSE 0 END) AS recovered,
-            SUM(CASE WHEN i.case_status IN ('reimbursed','partially_reimbursed') THEN 1 ELSE 0 END) AS recovered_n,
+            SUM(CASE WHEN i.case_status IN ('case_opened','wait_60_days') THEN $value * $fx ELSE 0 END) AS in_case,
+            SUM(CASE WHEN i.case_status IN ('case_opened','wait_60_days') THEN 1 ELSE 0 END) AS in_case_n,
+            SUM(CASE WHEN i.case_status IN ($recoveredIn) THEN COALESCE(i.reimbursed_amount,0) * $fx ELSE 0 END) AS recovered,
+            SUM(CASE WHEN i.case_status IN ($recoveredIn) THEN 1 ELSE 0 END) AS recovered_n,
+            SUM(CASE WHEN i.in_latest_report = 1 OR i.case_status != 'new' THEN COALESCE(i.units_to_return, COALESCE(i.units_lost,0) + COALESCE(i.units_damaged,0), 0) ELSE 0 END) AS total_units,
             SUM(CASE WHEN $closed THEN $value * $fx ELSE 0 END) AS closed_value,
             SUM(CASE WHEN i.case_status = 'denied' THEN 1 ELSE 0 END) AS denied_n,
             SUM(CASE WHEN i.case_status = 'new' AND i.in_latest_report = 0 AND COALESCE(i.estimated_amount,0) > 0 THEN i.estimated_amount * $fx ELSE 0 END) AS lapsed,
@@ -263,6 +290,14 @@ final class MoneyBackService
             ->where(fn ($q) => $q->where('i.in_latest_report', true)->orWhere('i.case_status', '!=', 'new'))
             ->groupBy('i.case_status')->get()
             ->map(fn ($r) => ['status' => $r->s, 'count' => (int) $r->n, 'value' => $f($r->v)])->values();
+
+        // Sheet header row: units per disposition ("Customer-Damaged 58 · Unsellable 62 · Sellable 32")
+        $units = 'COALESCE(i.units_to_return, COALESCE(i.units_lost,0) + COALESCE(i.units_damaged,0), 1)';
+        $dispositions = $this->base($client, $type, $market)
+            ->whereNotNull('i.disposition')
+            ->selectRaw("i.disposition AS d, COUNT(*) AS n, SUM($units) AS u")
+            ->groupBy('i.disposition')->get()
+            ->map(fn ($r) => ['disposition' => $r->d, 'count' => (int) $r->n, 'units' => (int) $r->u])->values();
 
         $byProduct = $this->base($client, $type, $market)
             ->leftJoin('products as p', 'p.id', '=', 'i.product_id')
@@ -303,6 +338,8 @@ final class MoneyBackService
                 'reimbursed' => $n($t->u_reimbursed), 'missing' => $n($t->u_missing),
             ] : null,
             'pipeline' => $pipeline,
+            'dispositions' => $dispositions,
+            'totalUnits' => $n($t->total_units),
             'byProduct' => $byProduct,
             'byMonth' => $byMonth,
             'lastImport' => $last ? [
@@ -324,19 +361,22 @@ final class MoneyBackService
         $view = $f['view'] ?? 'open';
         if ($view === 'open') {
             $q->where(fn ($w) => $w->where(fn ($x) => $x->where('i.case_status', 'new')->where('i.in_latest_report', true))
-                ->orWhere('i.case_status', 'case_opened'));
+                ->orWhereIn('i.case_status', ['case_opened', 'wait_60_days']));
         } elseif ($view === 'claimable') {
             $q->where('i.case_status', 'new')->where('i.in_latest_report', true)->where('i.estimated_amount', '>', 0)
                 ->where(fn ($w) => $w->whereNull('i.report_status')->orWhere('i.report_status', '!=', 'Waiting'));
         } elseif ($view === 'waiting') {
             $q->where('i.case_status', 'new')->where('i.in_latest_report', true)->where('i.report_status', 'Waiting');
         } elseif ($view === 'closed') {
-            $q->whereIn('i.case_status', ['reimbursed', 'partially_reimbursed', 'denied', 'resolved', 'excluded']);
+            $q->whereIn('i.case_status', self::CLOSED);
         } elseif ($view === 'lapsed') {
             $q->where('i.case_status', 'new')->where('i.in_latest_report', false);
         }
         if (! empty($f['caseStatus'])) {
             $q->where('i.case_status', $f['caseStatus']);
+        }
+        if (! empty($f['disposition'])) {
+            $f['disposition'] === 'none' ? $q->whereNull('i.disposition') : $q->where('i.disposition', $f['disposition']);
         }
         if (! empty($f['unmatched'])) {
             $q->whereNull('i.product_id');
@@ -351,8 +391,14 @@ final class MoneyBackService
         }
 
         $total = (clone $q)->count();
-        $sort = $f['sort'] ?? 'value';
+        $sort = $f['sort'] ?? 'order';
+        // "order": the sheet's layout. Sorted by order ID (L&D: ASIN), and rows sharing a Seller
+        // Support case ID stay together, placed where the case's first order ID sorts.
+        $key = $type === ReportParser::RETURNS ? 'i.order_id' : 'i.asin';
         match ($sort) {
+            'order' => $q->orderByRaw("CASE WHEN i.case_id IS NULL THEN $key ELSE MIN($key) OVER (PARTITION BY i.case_id) END")
+                ->orderBy('i.case_id')->orderBy($key),
+            'order_date' => $q->orderBy($type === ReportParser::RETURNS ? 'i.order_date' : 'i.last_event_date')->orderBy($key),
             'date' => $q->orderByDesc($type === ReportParser::RETURNS ? 'i.refund_date' : 'i.last_event_date'),
             'oldest' => $q->orderBy($type === ReportParser::RETURNS ? 'i.refund_date' : 'i.last_event_date'),
             'updated' => $q->orderByDesc('i.case_updated_at'),
@@ -405,6 +451,7 @@ final class MoneyBackService
             'reportStatus' => $r->report_status,
             'caseStatus' => $r->case_status,
             'caseId' => $r->case_id,
+            'disposition' => $r->disposition ?? null,
             'reimbursedAmount' => $num($r->reimbursed_amount),
             'comments' => $r->comments,
             'caseUpdatedBy' => $r->case_updated_by_name ?? null,
@@ -422,7 +469,7 @@ final class MoneyBackService
         abort_if(! $item, 404, 'Item not found.');
 
         $patch = [];
-        foreach (['caseStatus' => 'case_status', 'caseId' => 'case_id', 'reimbursedAmount' => 'reimbursed_amount', 'comments' => 'comments'] as $k => $col) {
+        foreach (['caseStatus' => 'case_status', 'caseId' => 'case_id', 'disposition' => 'disposition', 'reimbursedAmount' => 'reimbursed_amount', 'comments' => 'comments'] as $k => $col) {
             if (array_key_exists($k, $data)) {
                 $v = $data[$k];
                 $patch[$col] = is_string($v) && trim($v) === '' ? null : (is_string($v) ? trim($v) : $v);
@@ -470,13 +517,16 @@ final class MoneyBackService
         if (! empty($data['comments'])) {
             $patch['comments'] = trim($data['comments']);
         }
+        if (! empty($data['disposition'])) {
+            $patch['disposition'] = $data['disposition'];
+        }
 
         DB::transaction(function () use ($client, $rows, $patch, $user) {
             DB::table('money_back_items')->whereIn('id', $rows->pluck('id'))->update($patch);
             foreach ($rows as $r) {
                 $this->audit->log($client->id, $user, 'money_back.case_updated', 'money_back_item', (int) $r->id,
                     ['case_status' => $r->case_status, 'case_id' => $r->case_id],
-                    array_intersect_key($patch, ['case_status' => 1, 'case_id' => 1, 'comments' => 1]),
+                    array_intersect_key($patch, ['case_status' => 1, 'case_id' => 1, 'comments' => 1, 'disposition' => 1]),
                     ['bulk' => true]);
             }
         });

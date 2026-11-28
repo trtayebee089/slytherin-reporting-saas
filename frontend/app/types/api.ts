@@ -1122,6 +1122,8 @@ export type ImportType =
   | 'product_daily_metrics'
   /** Sellerboard Orders report: order lines summed per ASIN and day into the per-ASIN facts */
   | 'product_order_lines'
+  /** Sellerboard Products report: one row per product for a date range, spread over its days */
+  | 'product_period_report'
   | 'marketplace_period_metrics'
   | 'product_costs'
   | 'products'
@@ -1131,6 +1133,7 @@ export type ImportSource =
   | 'scale_insights'
   | 'sellerboard'
   | 'sellerboard_orders'
+  | 'sellerboard_products'
   | 'shopify'
   | 'template'
   | 'meta_ads'
@@ -1187,6 +1190,8 @@ export interface ImportCounts {
   /** Already stored with different values (never overwritten) */
   conflict: number
   imported: number
+  /** Stored rows an earlier import of the same report has and this file no longer does (removed on confirm) */
+  removed: number
 }
 
 /** GET /data-feeder/imports → items */
@@ -1680,6 +1685,220 @@ export interface TargetPerformanceResponse {
   canEdit: boolean
 }
 
+/** A row of the Target Planner breakdown (the "Product Performance" sheet view) */
+export type TargetBreakdownMetricKey =
+  | 'sales'
+  | 'units'
+  | 'asp'
+  | 'promo'
+  | 'refunds'
+  | 'amazonFees'
+  | 'fbaFees'
+  | 'referralFees'
+  | 'cogs'
+  | 'adSpend'
+  | 'tacos'
+  | 'netProfit'
+  | 'margin'
+  | 'contributionProfit'
+  | 'contributionMargin'
+  | 'sessions'
+  | 'conversion'
+
+export interface TargetBreakdownMetricDef {
+  key: TargetBreakdownMetricKey
+  label: string
+  kind: 'money' | 'count' | 'ratio'
+  /** Whether a rise is good (higher) or bad (lower: costs, TACoS) */
+  direction: 'higher' | 'lower'
+  /** A cost: shown as a negative amount, like the sheet */
+  cost: boolean
+  /** Only the account block has this row */
+  accountOnly: boolean
+}
+
+/** Metric → value; null where a ratio has no denominator */
+export type TargetBreakdownValues = Partial<Record<TargetBreakdownMetricKey, number | null>>
+
+export interface TargetBreakdownRange {
+  from: ISODate
+  to: ISODate
+}
+
+export interface TargetBreakdownPeriod {
+  number: number
+  start: ISODate
+  end: ISODate
+  days: number
+  state: TargetPeriodState
+  elapsedDays: number
+  /** First days of the period (mid-period checkpoint) */
+  checkpoint: TargetBreakdownRange
+  /** The same number of days right before the period */
+  previous: TargetBreakdownRange
+  /** The same calendar days last year */
+  ly: TargetBreakdownRange
+  previousLy: TargetBreakdownRange
+}
+
+export interface TargetBreakdownBlockPeriod {
+  number: number
+  /** Forecast ("PREDICTION ★") of the period; the account's is the sum of its parents */
+  forecast: TargetBreakdownValues | null
+  /** Actual so far ÷ forecast (1 = 100 %) */
+  vsForecast: TargetBreakdownValues | null
+  /** Null until the period has elapsed days */
+  actual: TargetBreakdownValues | null
+  checkpoint: TargetBreakdownValues | null
+  /** Null until the whole previous window has elapsed */
+  previous: TargetBreakdownValues | null
+  previousLy: TargetBreakdownValues
+  ly: TargetBreakdownValues
+  /**
+   * Changes against the same number of days of the previous window (wow) and of last year
+   * (yoy): relative for amounts and counts (0.12 = +12 %), point differences for ratios.
+   */
+  wow: TargetBreakdownValues | null
+  yoy: TargetBreakdownValues | null
+}
+
+export interface TargetBreakdownBlock {
+  periods: TargetBreakdownBlockPeriod[]
+  month: {
+    actual: TargetBreakdownValues | null
+    forecast: TargetBreakdownValues | null
+    vsForecast: TargetBreakdownValues | null
+    ly: TargetBreakdownValues
+    yoy: TargetBreakdownValues | null
+  }
+}
+
+export interface TargetBreakdownParent extends TargetBreakdownBlock {
+  key: string
+  asin: string
+  title: string
+  imageUrl: string | null
+  /** Available units in the latest inventory snapshot; null when there is none */
+  stock: number | null
+  childCount: number
+}
+
+/** GET /targets/breakdown?client&marketplace&month */
+export interface TargetBreakdownResponse {
+  month: string
+  marketplace: MarketplaceFilter
+  currency: Currency
+  asOf: ISODate | null
+  dataThrough: ISODate | null
+  lastUpdatedAt: ISODateTime | null
+  timezone: string
+  checkpointDays: number
+  /** Whether any parent has a forecast this month */
+  hasForecast: boolean
+  /** The side the signed-in user writes: BD team (staff) or client (client viewers) */
+  feedbackSide: TargetFeedbackSide
+  /** Feedback slots that have text */
+  feedback: TargetFeedbackSlot[]
+  /** Where the account block comes from: imported marketplace totals or per-ASIN facts */
+  accountSource: 'imported' | 'products'
+  metrics: TargetBreakdownMetricDef[]
+  periods: TargetBreakdownPeriod[]
+  monthLy: TargetBreakdownRange
+  account: TargetBreakdownBlock & {
+    /** The plan's targets for rows defined the same way (sales, units, ad spend, TACoS) */
+    targets: {
+      periods: Record<string, TargetBreakdownValues>
+      month: TargetBreakdownValues
+    } | null
+  }
+  parents: TargetBreakdownParent[]
+}
+
+export type TargetFeedbackSide = 'team' | 'client'
+
+export interface TargetFeedbackEntry {
+  body: string
+  by: string
+  at: ISODateTime | null
+}
+
+/** Feedback of the account (parent null) or a parent, for a period or the month (period null) */
+export interface TargetFeedbackSlot {
+  parent: string | null
+  period: number | null
+  team: TargetFeedbackEntry | null
+  client: TargetFeedbackEntry | null
+}
+
+/** PUT /targets/feedback — an empty body removes the user's side of the slot */
+export interface SaveTargetFeedbackRequest {
+  marketplace: MarketplaceFilter
+  month: string
+  parent: string | null
+  period: number | null
+  body: string
+}
+
+export type TargetForecastBase = 'ly' | 'previous' | 'manual'
+
+export interface TargetForecastSummary {
+  sales: number
+  units: number
+  adSpend: number
+}
+
+export interface TargetForecastRow {
+  key: string
+  asin: string
+  title: string
+  imageUrl: string | null
+  stock: number | null
+  childCount: number
+  /** Month totals of each base: same days last year, and the days before the month scaled */
+  base: { ly: TargetForecastSummary; previous: TargetForecastSummary }
+  setting: {
+    base: TargetForecastBase
+    /** Fractions: 0.15 = +15 % */
+    salesGrowth: number
+    adGrowth: number
+    manualSales: number | null
+    manualAdSpend: number | null
+    updatedBy: string | null
+    updatedAt: ISODateTime | null
+  } | null
+  /** Current month forecast (whatever made it) */
+  forecast: TargetForecastSummary | null
+  /** growth: from a saved setting; manual / demo: values without a setting */
+  source: 'growth' | 'manual' | 'demo' | null
+}
+
+/** GET /targets/forecasts?client&marketplace&month */
+export interface TargetForecastResponse {
+  month: string
+  marketplace: MarketplaceFilter
+  currency: Currency
+  planId: number | null
+  periods: Array<{ number: number; start: ISODate; end: ISODate; days: number }>
+  previousRange: { from: ISODate; to: ISODate }
+  lyRange: { from: ISODate; to: ISODate }
+  parents: TargetForecastRow[]
+  canEdit: boolean
+}
+
+/** PUT /targets/forecasts — base none removes the parent's forecast */
+export interface SaveTargetForecastsRequest {
+  marketplace: MarketplaceFilter
+  month: string
+  parents: Array<{
+    parent: string
+    base: TargetForecastBase | 'none'
+    salesGrowth?: number
+    adGrowth?: number
+    manualSales?: number | null
+    manualAdSpend?: number | null
+  }>
+}
+
 /** GET /targets/summary?client&marketplace&year → planned months of a year */
 export interface TargetSummaryResponse {
   marketplace: MarketplaceFilter
@@ -1698,8 +1917,23 @@ export interface TargetSummaryResponse {
 /* ── Money Back (Sellerboard Money Back › Returns and › Lost & Damaged) ── */
 
 export type MoneyBackType = 'returns' | 'lost-damaged'
+/** "Reimbursement Status" in the team's sheet; new = still to file */
 export type MoneyBackCaseStatus =
-  'new' | 'case_opened' | 'reimbursed' | 'partially_reimbursed' | 'denied' | 'resolved' | 'excluded'
+  | 'new'
+  | 'case_opened'
+  | 'wait_60_days'
+  | 'reimbursed'
+  | 'partially_reimbursed'
+  | 'quantity_reimbursed'
+  | 'inventory_found'
+  | 'returnless_resolution'
+  | 'partial_refund'
+  | 'denied'
+  | 'resolved'
+  | 'excluded'
+/** "Status" column of the sheet: what happened to the unit */
+export type MoneyBackDisposition =
+  'sellable' | 'unsellable' | 'customer_damaged' | 'defective' | 'carrier_damaged'
 export type MoneyBackMatch = 'asin' | 'sku' | 'title' | 'manual' | 'none'
 export type MoneyBackView = 'open' | 'claimable' | 'waiting' | 'closed' | 'lapsed' | 'all'
 
@@ -1730,6 +1964,10 @@ export interface MoneyBackSummary {
     missing: number
   } | null
   pipeline: Array<{ status: MoneyBackCaseStatus; count: number; value: number }>
+  /** Claims (and units) per disposition, like the sheet's header row */
+  dispositions: Array<{ disposition: MoneyBackDisposition; count: number; units: number }>
+  /** Units to return (Returns) or lost + damaged units (L&D) across tracked claims */
+  totalUnits: number
   byProduct: Array<{
     asin: string | null
     title: string
@@ -1787,6 +2025,7 @@ export interface MoneyBackItem {
   reportStatus: string | null
   caseStatus: MoneyBackCaseStatus
   caseId: string | null
+  disposition: MoneyBackDisposition | null
   reimbursedAmount: number | null
   comments: string | null
   caseUpdatedBy: string | null
@@ -1829,6 +2068,7 @@ export interface MoneyBackImportResult {
 export interface MoneyBackItemPatch {
   caseStatus?: MoneyBackCaseStatus
   caseId?: string | null
+  disposition?: MoneyBackDisposition | null
   reimbursedAmount?: number | null
   comments?: string | null
   productAsin?: string | null

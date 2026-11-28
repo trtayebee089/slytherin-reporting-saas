@@ -12,13 +12,13 @@ final class Facts
         'units', 'orders', 'sales', 'sessions', 'buyBoxWeighted',
         'adSpend', 'adSales', 'adOrders', 'clicks', 'impressions',
         'spSpend', 'sbSpend', 'sdSpend', 'spSales', 'sbSales', 'sdSales',
-        'referralFees', 'fbaFees', 'storage', 'refunds', 'cogs',
+        'referralFees', 'fbaFees', 'storage', 'refunds', 'cogs', 'promo',
     ];
 
     /** Fields that hold money (converted to USD when several marketplaces are rolled up) */
     public const MONEY = [
         'sales', 'adSpend', 'adSales', 'spSpend', 'sbSpend', 'sdSpend', 'spSales', 'sbSales', 'sdSales',
-        'referralFees', 'fbaFees', 'storage', 'refunds', 'cogs',
+        'referralFees', 'fbaFees', 'storage', 'refunds', 'cogs', 'promo',
     ];
 
     /** @return array<string, float> */

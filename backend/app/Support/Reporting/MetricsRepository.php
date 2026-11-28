@@ -18,6 +18,9 @@ use Illuminate\Support\Facades\DB;
  */
 class MetricsRepository
 {
+    /** Parent bucket of a product row: its parent ASIN, or its own ASIN when it has none */
+    public const PARENT_KEY = "COALESCE(NULLIF(p.parent_asin, ''), p.asin)";
+
     /** Facts field => SQL expression (before currency conversion) */
     private const COLUMNS = [
         'units' => 'm.units',
@@ -41,6 +44,8 @@ class MetricsRepository
         'storage' => 'm.storage_fees',
         'refunds' => 'm.refunds',
         'cogs' => 'm.cogs',
+        // Promotion discounts as a positive cost (null when the source does not report them)
+        'promo' => 'ABS(COALESCE(m.promotion_value, 0))',
     ];
 
     /**
@@ -69,10 +74,14 @@ class MetricsRepository
         'storage' => '0',
         'refunds' => 'COALESCE(i.refund_cost, 0)',
         'cogs' => 'COALESCE(i.cost_of_goods, 0)',
+        'promo' => 'ABS(COALESCE(i.promotion_value, 0))',
     ];
 
     /**
-     * @param  'none'|'date'|'asin'|'marketplace'|'asin_marketplace'  $by
+     * Parent buckets group children under their parent ASIN and standalone products under their
+     * own ASIN; 'parent_date' keys are "PARENT|YYYY-MM-DD".
+     *
+     * @param  'none'|'date'|'asin'|'marketplace'|'asin_marketplace'|'parent'|'parent_date'  $by
      * @return array<string, array<string, float>> bucket key => facts ('*' when $by = none)
      */
     public function aggregate(Scope $scope, ?DateRange $range, string $by = 'none'): array
@@ -113,6 +122,8 @@ class MetricsRepository
             'marketplace' => 'm.marketplace',
             'asin' => 'p.asin',
             'asin_marketplace' => "CONCAT(p.asin, '|', m.marketplace)",
+            'parent' => self::PARENT_KEY,
+            'parent_date' => 'CONCAT('.self::PARENT_KEY.", '|', m.date)",
         };
         if (str_contains($key, 'p.asin')) {
             $query->join('products as p', 'p.id', '=', 'm.product_id');
@@ -120,7 +131,8 @@ class MetricsRepository
 
         $query->selectRaw($key.' AS bucket, '.implode(', ', $selects));
         if ($by !== 'none') {
-            $query->groupByRaw($key);
+            // Parent keys are grouped by their alias: ONLY_FULL_GROUP_BY rejects the NULLIF expression
+            $query->groupByRaw(str_starts_with($by, 'parent') ? 'bucket' : $key);
         }
 
         $out = [];
@@ -342,6 +354,12 @@ class MetricsRepository
     public function byAsinAndMarketplace(Scope $scope, ?DateRange $range): array
     {
         return $this->aggregate($scope, $range, 'asin_marketplace');
+    }
+
+    /** Per-ASIN facts grouped by parent and day (keys "PARENT|YYYY-MM-DD") */
+    public function byParentAndDay(Scope $scope, ?DateRange $range): array
+    {
+        return $this->aggregate($scope, $range, 'parent_date');
     }
 
     /** First date with any data for a client (null when nothing is loaded) */

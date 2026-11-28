@@ -94,11 +94,9 @@ class SellerboardOrdersImportTest extends ApiTestCase
         // New products join the catalog with Sellerboard's " / Price: …" suffix removed
         $this->assertSame('WAVESRX PWC Anchoring Bundle | 5lb', Product::where('asin', 'B0CLP7X9YN')->value('title'));
 
-        // The same file again changes nothing
-        $this->as($this->lead)->post('/api/data-feeder/imports?client=acme', [
-            'importType' => 'product_order_lines', 'source' => 'sellerboard_orders', 'market' => 'US',
-            'file' => $this->csvFile(self::HEADER."\n".implode("\n", self::ROWS)."\n", 'again.csv'),
-        ])->assertStatus(409);
+        // The same file again may be uploaded; it changes nothing
+        [, $again] = $this->import(self::ROWS, 'again.csv');
+        $again->assertJsonPath('counts.valid', 0)->assertJsonPath('counts.identical', 2);
     }
 
     public function test_ads_and_sessions_already_stored_are_kept(): void

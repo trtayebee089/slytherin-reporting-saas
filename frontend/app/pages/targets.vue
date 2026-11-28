@@ -27,6 +27,8 @@ const month = computed<string>({
 
 const TABS = [
   { label: 'Performance', value: 'performance', icon: 'i-lucide-gauge' },
+  { label: 'Parent breakdown', value: 'breakdown', icon: 'i-lucide-table-2' },
+  { label: 'Forecasts', value: 'forecasts', icon: 'i-lucide-sparkles' },
   { label: 'Plan targets', value: 'plan', icon: 'i-lucide-target' },
   { label: 'History', value: 'history', icon: 'i-lucide-history' },
 ]
@@ -40,6 +42,14 @@ const tab = computed<string>({
 })
 
 const perf = useTargetPerformance(month)
+// Loaded only while its tab is open: one block per parent ASIN is the heaviest query here
+const breakdown = useTargetBreakdown(month, () => tab.value === 'breakdown')
+const forecasts = useTargetForecasts(month, () => tab.value === 'forecasts')
+
+/** Saved forecasts change the breakdown: refresh it when it is next opened */
+async function onForecastsSaved() {
+  await Promise.all([forecasts.refresh(), breakdown.refresh()])
+}
 const plan = useTargetPlan(month)
 const data = computed(() => perf.data.value)
 
@@ -56,19 +66,15 @@ watch(metricItems, (items) => {
 })
 
 const hasTargets = computed(() => !!data.value?.plan?.targets.length)
-const tableScope = ref<'month' | number>('month')
-const tableMetrics = computed(() => {
-  if (!data.value) return []
-  if (tableScope.value === 'month') return data.value.summary.metrics
-  return data.value.periods.find((p) => p.period.number === tableScope.value)?.metrics ?? []
-})
-const scopeItems = computed(() => [
-  { label: 'Whole month', value: 'month' as const },
-  ...(data.value?.periods ?? []).map((p) => ({
-    label: `Period ${p.period.number}`,
-    value: p.period.number,
-  })),
-])
+
+// Sellerboard import straight from this page (same pipeline as Data Feeder › Import)
+const canImport = useCan('feeder.import')
+const importOpen = ref(false)
+async function onImported() {
+  // The rows feed every report: refresh this page and drop other pages' cached results
+  await Promise.all([refreshAll(), breakdown.refresh(), forecasts.refresh()])
+  clearNuxtData((key) => key.startsWith('api:') && !key.includes('/targets/'))
+}
 
 async function refreshAll() {
   await Promise.all([perf.refresh(), plan.refresh()])
@@ -83,6 +89,13 @@ async function refreshAll() {
         <template v-if="data"> · {{ data.currency }}</template>
       </template>
       <template #actions>
+        <UButton
+          v-if="canImport && !mockMode"
+          size="sm"
+          icon="i-lucide-file-up"
+          label="Import Sellerboard report"
+          @click="importOpen = true"
+        />
         <UFieldGroup size="sm">
           <UButton
             icon="i-lucide-chevron-left"
@@ -159,27 +172,24 @@ async function refreshAll() {
       </template>
 
       <template v-else>
-        <div v-if="!hasTargets" class="card">
-          <EmptyState
-            icon="i-lucide-target"
-            :title="`No targets for ${monthLabel(month)}`"
-            :description="
-              data.canEdit
-                ? 'Set targets for each period to track progress. Actual performance is shown below either way.'
-                : 'Nobody has set targets for this month and marketplace yet. Actual performance is shown below.'
-            "
-          >
-            <UButton
-              v-if="data.canEdit"
-              icon="i-lucide-target"
-              label="Plan targets"
-              @click="tab = 'plan'"
-            />
-          </EmptyState>
-        </div>
+        <UAlert
+          v-if="!hasTargets"
+          color="neutral"
+          variant="subtle"
+          icon="i-lucide-target"
+          :title="`No targets for ${monthLabel(month)}`"
+          description="Actual performance is shown below. Set targets for each period to track progress."
+          :actions="
+            data.canEdit
+              ? [{ label: 'Plan targets', icon: 'i-lucide-target', onClick: () => (tab = 'plan') }]
+              : []
+          "
+        />
 
+        <!-- 1. Summary -->
         <TargetMonthOverview :data="data" />
 
+        <!-- 2. Period-wise view -->
         <section aria-label="Performance periods" class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-sm font-semibold text-highlighted">Periods</h2>
@@ -202,30 +212,54 @@ async function refreshAll() {
           </div>
         </section>
 
+        <!-- 3. Graphs -->
         <TargetCharts v-if="def" :data="data" :def="def" />
-
-        <SectionCard
-          title="All metrics"
-          description="Ratios are recomputed from their totals; ACOS and TACoS are ceilings"
-          flush
-          :loading="perf.pending.value"
-        >
-          <template #actions>
-            <USelect
-              v-model="tableScope"
-              :items="scopeItems"
-              size="sm"
-              class="w-40"
-              aria-label="Period shown in the table"
-            />
-          </template>
-          <TargetMetricTable
-            :metrics="tableMetrics"
-            :defs="data.metrics"
-            :currency="data.currency"
-          />
-        </SectionCard>
       </template>
+    </template>
+
+    <!-- ───────── Parent breakdown ───────── -->
+    <template v-else-if="tab === 'breakdown'">
+      <div v-if="mockMode" class="card">
+        <EmptyState
+          icon="i-lucide-flask-conical"
+          title="Not available in mock mode"
+          description="The parent breakdown reads the product catalog and per-ASIN data from the API."
+        />
+      </div>
+      <div v-else-if="breakdown.error.value && !breakdown.data.value" class="card">
+        <ErrorState
+          :message="friendlyError(breakdown.error.value)"
+          :retrying="breakdown.pending.value"
+          @retry="breakdown.refresh()"
+        />
+      </div>
+      <SkeletonCard v-else-if="!breakdown.data.value" variant="table" />
+      <TargetBreakdownGrid v-else :data="breakdown.data.value" @changed="breakdown.refresh()" />
+    </template>
+
+    <!-- ───────── Forecasts ───────── -->
+    <template v-else-if="tab === 'forecasts'">
+      <div v-if="mockMode" class="card">
+        <EmptyState
+          icon="i-lucide-flask-conical"
+          title="Not available in mock mode"
+          description="Forecasts are built from the product catalog and per-ASIN data in the API."
+        />
+      </div>
+      <div v-else-if="forecasts.error.value && !forecasts.data.value" class="card">
+        <ErrorState
+          :message="friendlyError(forecasts.error.value)"
+          :retrying="forecasts.pending.value"
+          @retry="forecasts.refresh()"
+        />
+      </div>
+      <SkeletonCard v-else-if="!forecasts.data.value" variant="table" />
+      <TargetForecastEditor
+        v-else
+        :data="forecasts.data.value"
+        :month="month"
+        @saved="onForecastsSaved"
+      />
     </template>
 
     <!-- ───────── Plan ───────── -->
@@ -258,5 +292,11 @@ async function refreshAll() {
         :can-edit="plan.data.value.canEdit"
       />
     </template>
+
+    <SellerboardImportModal
+      v-if="canImport && !mockMode"
+      v-model:open="importOpen"
+      @imported="onImported"
+    />
   </div>
 </template>

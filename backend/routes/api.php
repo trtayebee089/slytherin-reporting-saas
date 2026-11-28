@@ -137,10 +137,15 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
             Route::get('plan', [TargetController::class, 'show']);
             Route::get('plans/{id}/history', [TargetController::class, 'history'])->whereNumber('id');
             Route::get('performance', [TargetController::class, 'performance']);
+            Route::get('breakdown', [TargetController::class, 'breakdown']);
+            Route::get('forecasts', [TargetController::class, 'forecasts']);
+            // Team members write the BD team side, client viewers the client side
+            Route::put('feedback', [TargetController::class, 'feedback']);
             Route::get('summary', [TargetController::class, 'summary']);
         });
         Route::middleware('permission:targets.manage')->group(function () {
             Route::post('plans', [TargetController::class, 'store']);
+            Route::put('forecasts', [TargetController::class, 'updateForecasts']);
             Route::post('plans/copy', [TargetController::class, 'copy']);
             Route::put('plans/{id}', [TargetController::class, 'update'])->whereNumber('id');
             Route::post('plans/{id}/notes', [TargetController::class, 'storeNote'])->whereNumber('id');

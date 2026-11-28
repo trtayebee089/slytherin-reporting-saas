@@ -4,6 +4,10 @@ import type {
   CreateTargetNoteRequest,
   CreateTargetPlanRequest,
   MarketplaceFilter,
+  SaveTargetFeedbackRequest,
+  SaveTargetForecastsRequest,
+  TargetBreakdownResponse,
+  TargetForecastResponse,
   TargetHistoryResponse,
   TargetNote,
   TargetPerformanceResponse,
@@ -77,6 +81,37 @@ export function useTargetPerformance(month: MaybeRefOrGetter<string>) {
   )
 }
 
+/**
+ * GET /targets/breakdown — the month as account and parent-ASIN blocks. Not available in mock
+ * mode (the mock has no catalog), so it does not fire there.
+ */
+export function useTargetBreakdown(
+  month: MaybeRefOrGetter<string>,
+  enabled: MaybeRefOrGetter<boolean> = true,
+) {
+  const filters = useFiltersStore()
+  const mockMode = useTargetsMockMode()
+  return useApiFetch<TargetBreakdownResponse>(
+    '/targets/breakdown',
+    () => ({ client: filters.client, marketplace: filters.marketplace, month: toValue(month) }),
+    { enabled: () => !mockMode && toValue(enabled) },
+  )
+}
+
+/** GET /targets/forecasts — parent forecast settings and bases (not in mock mode) */
+export function useTargetForecasts(
+  month: MaybeRefOrGetter<string>,
+  enabled: MaybeRefOrGetter<boolean> = true,
+) {
+  const filters = useFiltersStore()
+  const mockMode = useTargetsMockMode()
+  return useApiFetch<TargetForecastResponse>(
+    '/targets/forecasts',
+    () => ({ client: filters.client, marketplace: filters.marketplace, month: toValue(month) }),
+    { enabled: () => !mockMode && toValue(enabled) },
+  )
+}
+
 /** GET /targets/plan — the month's plan (or null) with its periods and editable metrics */
 export function useTargetPlan(month: MaybeRefOrGetter<string>) {
   const filters = useFiltersStore()
@@ -132,6 +167,10 @@ export function useTargetActions() {
       mock ? mock().update(id, req) : api.put<TargetPlan>(`/targets/plans/${id}`, req, q()),
     copy: (req: CopyTargetsRequest) =>
       mock ? mock().copy(req) : api.post<TargetPlan>('/targets/plans/copy', req, q()),
+    saveForecasts: (req: SaveTargetForecastsRequest) =>
+      api.put<TargetForecastResponse>('/targets/forecasts', req, q()),
+    saveFeedback: (req: SaveTargetFeedbackRequest) =>
+      api.put<{ ok: true }>('/targets/feedback', req, q()),
     addNote: (id: number, req: CreateTargetNoteRequest) =>
       mock ? mock().addNote(id, req) : api.post<TargetNote>(`/targets/plans/${id}/notes`, req, q()),
   }

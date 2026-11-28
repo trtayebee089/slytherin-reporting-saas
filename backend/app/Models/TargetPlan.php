@@ -42,6 +42,12 @@ class TargetPlan extends Model
         return $this->hasMany(TargetValue::class);
     }
 
+    /** Forecasts per parent ASIN (the account forecast is their sum) */
+    public function parentValues(): HasMany
+    {
+        return $this->hasMany(TargetParentValue::class);
+    }
+
     public function changes(): HasMany
     {
         return $this->hasMany(TargetChange::class);
