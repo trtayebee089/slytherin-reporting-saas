@@ -1,12 +1,63 @@
 <script setup lang="ts">
+import type { MarketplaceCode } from '~/config/app'
+
 useHead({ title: 'Overview' })
 
 /** "Needs attention" and "Ready for Thursday" are hidden for now (client request, 12 Nov 2026) */
 const SHOW_ATTENTION_CARDS = false
 
 const filters = useFiltersStore()
+const ui = useUiStore()
 const periodLabel = usePeriodLabel()
-const { data, pending, error, refresh } = useOverview()
+/** 10-day report period picked in the report (any day in it); null = the upcoming period */
+const tenDay = ref<string | null>(null)
+watch(
+  () => [filters.client, filters.marketplace],
+  () => (tenDay.value = null),
+)
+const { data, pending, error, refresh } = useOverview(tenDay)
+
+// 10-day report: period picker, active parent list, Sellerboard import
+const tenDayOptions = computed(() =>
+  (data.value?.tenDay?.options ?? []).map((r, i) => ({
+    value: r.from,
+    label: `${formatPeriod(r.from, r.to)}${i === 0 ? ' (upcoming)' : ''}`,
+  })),
+)
+const tenDayValue = computed(() => data.value?.tenDay?.ranges.current.from ?? '')
+const tenDayDescription = computed(() => {
+  const n = data.value?.tenDay?.activeParents ?? 0
+  return `Previous 10 days · prediction · actual 10 days · same period last year. WoW and YoY use the prediction until the actual period is complete. ${
+    n ? `Active parents only (${n}).` : 'All products (no active parent list).'
+  }`
+})
+const { data: parents, refresh: refreshParents } = useReportParents()
+const parentsOpen = ref(false)
+const importOpen = ref(false)
+const canImport = useCan('feeder.import')
+const canEditParents = useCan('feeder.products')
+const activeParentsLabel = computed(() => {
+  const n = parents.value?.items.length ?? 0
+  return n ? `Active parents (${n})` : 'Active parents'
+})
+function onParentsChanged() {
+  refreshParents()
+  refresh()
+}
+const clientMarketplaces = computed(() => ui.activeClient.marketplaces as MarketplaceCode[])
+const defaultMarketplace = computed<MarketplaceCode>(() =>
+  filters.marketplace !== 'ALL'
+    ? (filters.marketplace as MarketplaceCode)
+    : ((clientMarketplaces.value.includes('US' as MarketplaceCode)
+        ? 'US'
+        : clientMarketplaces.value[0]) as MarketplaceCode),
+)
+/** The scorecard's Shopify block only: the Amazon blocks are replaced by the 10-day report */
+const shopifyScorecard = computed(() => {
+  const s = data.value?.scorecard
+  const blocks = s?.blocks.filter((b) => b.channel === 'shopify') ?? []
+  return s && blocks.length ? { ...s, blocks } : null
+})
 
 const currency = computed(() => data.value?.period.currency ?? 'USD')
 const kpis = computed(() => data.value?.kpis)
@@ -118,19 +169,68 @@ const totalsLine = computed(() => {
         </template>
       </section>
 
-      <!-- Report grid: the bi-weekly report sheet, per marketplace -->
+      <!-- 10-day report (Amazon): previous · prediction · actual · WoW · YoY · last year -->
       <SectionCard
         title="Period report"
-        description="Previous period · current period · same period last year, per marketplace. Green = better for that metric."
+        :description="tenDayDescription"
         :loading="pending"
-        :empty="!data?.scorecard?.blocks.length"
+        :empty="!data?.tenDay?.blocks.length"
         :error="error"
         skeleton="table"
-        :skeleton-height="420"
+        :skeleton-height="520"
         @retry="refresh()"
       >
-        <ReportScorecard v-if="data?.scorecard" :scorecard="data.scorecard" />
+        <template #actions>
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <USelect
+              v-if="data?.tenDay"
+              :model-value="tenDayValue"
+              :items="tenDayOptions"
+              size="sm"
+              class="w-52"
+              aria-label="10-day period"
+              @update:model-value="
+                (v: string) => (tenDay = v === tenDayOptions[0]?.value ? null : v)
+              "
+            />
+            <UButton
+              color="neutral"
+              variant="outline"
+              size="sm"
+              icon="i-lucide-list-filter"
+              :label="activeParentsLabel"
+              @click="parentsOpen = true"
+            />
+            <UButton
+              v-if="canImport"
+              color="neutral"
+              variant="outline"
+              size="sm"
+              icon="i-lucide-upload"
+              label="Import Sellerboard"
+              @click="importOpen = true"
+            />
+          </div>
+        </template>
+        <TenDayReport v-if="data?.tenDay" :report="data.tenDay" />
+        <!-- The Shopify store keeps its own block for the selected period -->
+        <div v-if="shopifyScorecard" class="mt-4">
+          <ReportScorecard :scorecard="shopifyScorecard" />
+        </div>
       </SectionCard>
+      <ActiveParentsModal
+        v-model:open="parentsOpen"
+        :parents="parents?.items ?? []"
+        :can-edit="canEditParents"
+        @saved="onParentsChanged"
+      />
+      <SellerboardParentImportModal
+        v-if="canImport"
+        v-model:open="importOpen"
+        :marketplaces="clientMarketplaces"
+        :default-marketplace="defaultMarketplace"
+        @imported="refresh()"
+      />
 
       <!-- The bi-weekly sheet's charts: daily sales per channel, then period trends -->
       <SectionCard

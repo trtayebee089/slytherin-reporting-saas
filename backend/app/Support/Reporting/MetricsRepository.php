@@ -41,6 +41,9 @@ class MetricsRepository
         'storage' => 'm.storage_fees',
         'refunds' => 'm.refunds',
         'cogs' => 'm.cogs',
+        'promo' => 'COALESCE(m.promotion_value, 0)',
+        'refundUnits' => 'COALESCE(m.refund_units, 0)',
+        'adUnits' => 'COALESCE(m.ppc_units, m.ad_orders)',
     ];
 
     /**
@@ -69,6 +72,9 @@ class MetricsRepository
         'storage' => '0',
         'refunds' => 'COALESCE(i.refund_cost, 0)',
         'cogs' => 'COALESCE(i.cost_of_goods, 0)',
+        'promo' => 'COALESCE(i.promotion_value, 0)',
+        'refundUnits' => 'COALESCE(i.refund_units, 0)',
+        'adUnits' => 'i.ppc_units',
     ];
 
     /**

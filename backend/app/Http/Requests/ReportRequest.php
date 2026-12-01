@@ -43,6 +43,8 @@ class ReportRequest extends ClientScopedRequest
             'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'pageSize' => ['nullable', 'integer', 'min:1', 'max:200'],
             'sort' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z_]+(:(asc|desc))?$/'],
+            // Overview 10-day report: any day of the performance period to show (default: the upcoming one)
+            'tenDay' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31'],
         ], $this->extraRules());
     }
 
