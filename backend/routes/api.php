@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AccountController;
+use App\Http\Controllers\Api\ActiveParentController;
 use App\Http\Controllers\Api\AdvertisingController;
 use App\Http\Controllers\Api\AlertController;
 use App\Http\Controllers\Api\AnalyticsController;
@@ -12,7 +13,6 @@ use App\Http\Controllers\Api\DataFeeder\ImportController;
 use App\Http\Controllers\Api\DataFeeder\ShopifyFinancialsController;
 use App\Http\Controllers\Api\MetaController;
 use App\Http\Controllers\Api\MoneyBackController;
-use App\Http\Controllers\Api\ParentReportController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ReviewController;
@@ -48,9 +48,9 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
 
     // ── Analytics ──
     Route::get('overview', [AnalyticsController::class, 'overview'])->middleware('permission:overview.view');
-    // Active parent list of the 10-day report (Overview › Period report)
-    Route::get('report-parents', [ParentReportController::class, 'parents'])->middleware('permission:overview.view');
-    Route::put('report-parents', [ParentReportController::class, 'saveParents'])->middleware('permission:feeder.products');
+    // Active parent list (Target Planner › Parent breakdown)
+    Route::get('report-parents', [ActiveParentController::class, 'index'])->middleware('permission:targets.view');
+    Route::put('report-parents', [ActiveParentController::class, 'save'])->middleware('permission:feeder.products');
     Route::get('sales', [AnalyticsController::class, 'sales'])->middleware('permission:sales.view');
     Route::get('sales/asins', [AnalyticsController::class, 'salesAsins'])->middleware('permission:sales.view');
     Route::get('advertising', [AdvertisingController::class, 'index'])->middleware('permission:advertising.view');
@@ -186,10 +186,8 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
             Route::get('fees/{entryId}', [FeeController::class, 'show'])->whereNumber('entryId');
             Route::get('shopify-financials', [ShopifyFinancialsController::class, 'index']);
             Route::get('shopify-financials/template', [ShopifyFinancialsController::class, 'template']);
-            Route::get('sellerboard-parents', [ParentReportController::class, 'imports']);
         });
         Route::middleware(['permission:feeder.import', 'throttle:imports'])->group(function () {
-            Route::post('sellerboard-parents', [ParentReportController::class, 'import']);
             Route::post('imports', [ImportController::class, 'store']);
             Route::post('imports/{id}/preview', [ImportController::class, 'preview'])->whereNumber('id');
             Route::post('imports/{id}/retry', [ImportController::class, 'retry'])->whereNumber('id');

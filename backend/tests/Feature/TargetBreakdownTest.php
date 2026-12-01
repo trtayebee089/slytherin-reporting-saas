@@ -88,26 +88,28 @@ class TargetBreakdownTest extends ApiTestCase
         $this->assertEquals(1500, $pp['checkpoint']['sales']);
         $this->assertEquals(500, $pp['previous']['sales']);
         $this->assertEquals(800, $pp['ly']['sales']);
-        // Like for like: 5 days against the first 5 days of the previous window and of last year
-        $this->assertEquals(5.0, $pp['wow']['sales']);      // 1500 vs 250
-        $this->assertEquals(2.75, $pp['yoy']['sales']);     // 1500 vs 400
+        // In progress and no prediction: nothing to compare yet (WoW / YoY wait for the prediction or the full period)
+        $this->assertNull($pp['basis']);
+        $this->assertNull($pp['wow']);
+        $this->assertNull($pp['yoy']);
         $this->assertEquals(round(100 / 1500, 4), $pp['actual']['tacos']);
         $this->assertEquals(15, $pp['actual']['asp']);      // 1500 ÷ 100 units
         $this->assertEquals(0.1, $pp['actual']['conversion']); // 100 units ÷ 1000 sessions
-        // Ratio changes are point differences
-        $this->assertEquals(round(100 / 1500 - 50 / 400, 4), $pp['yoy']['tacos']);
 
-        // Sheet net profit includes promo: per A-day 100 − 3 − 2 − 36 − 25 − 10 = 24
+        // Contribution profit (the sheet's, replacing net profit) includes promo: per A-day 100 − 3 − 2 − 36 − 25 − 10 = 24
         $a = $r['parents'][1]['periods'][0]['actual'];
-        $this->assertEquals(5 * 27, $a['netProfit']); // standalone: no promo → 100 − 2 − 36 − 25 − 10
+        $this->assertEquals(5 * 27, $a['contributionProfit']); // standalone: no promo → 100 − 2 − 36 − 25 − 10
         $this->assertEquals(15, $pp['actual']['promo']);
-        $this->assertEquals(5 * 24 + 5 * 127, $pp['actual']['netProfit']);
+        $this->assertEquals(5 * 24 + 5 * 127, $pp['actual']['contributionProfit']);
+        $this->assertEquals(round((5 * 24 + 5 * 127) / 1500, 4), $pp['actual']['contributionMargin']);
+        $this->assertArrayNotHasKey('netProfit', $pp['actual']);
+        $this->assertArrayNotHasKey('margin', $pp['actual']);
         $this->assertArrayNotHasKey('fbaFees', $pp['actual']);
         $this->assertEquals(5 * 3 * 20, $acc['actual']['fbaFees']);
-        $this->assertEquals(5 * (28 + 128 + 28), $acc['actual']['contributionProfit']);
+        $this->assertEquals(5 * (24 + 127 + 27), $acc['actual']['contributionProfit']);
 
-        // Nothing to compare with: no change rather than +∞
-        $this->assertNull($r['parents'][1]['periods'][0]['wow']['sales']);
+        // Nothing to compare with yet
+        $this->assertNull($r['parents'][1]['periods'][0]['wow']);
         // Upcoming periods have no actuals or changes yet, but do have last year
         $this->assertNull($parent['periods'][1]['actual']);
         $this->assertNull($parent['periods'][1]['yoy']);
@@ -165,23 +167,68 @@ class TargetBreakdownTest extends ApiTestCase
         $parent = collect($r['parents'])->firstWhere('key', 'B0TESTP001');
         $this->assertEquals(3000, $parent['periods'][0]['forecast']['sales']);
         $this->assertEquals(0.1, $parent['periods'][0]['forecast']['tacos']);
-        $this->assertEquals(0.5, $parent['periods'][0]['vsForecast']['sales']);   // 1500 of 3000
+        // Period 1 is in progress: actual vs forecast stays empty; WoW / YoY compare the prediction
+        $p1 = $parent['periods'][0];
+        $this->assertNull($p1['vsForecast']);
+        $this->assertSame('prediction', $p1['basis']);
+        $this->assertEquals(5.0, $p1['wow']['sales']);   // 3000 predicted vs 500 previous
+        $this->assertEquals(2.75, $p1['yoy']['sales']);  // 3000 predicted vs 800 last year
         $this->assertEquals(5000, $parent['month']['forecast']['sales']);
-        $this->assertEquals(0.3, $parent['month']['vsForecast']['sales']);        // 1500 of 5000
+        $this->assertNull($parent['month']['vsForecast']);
+        $this->assertSame('prediction', $parent['month']['basis']);
         $this->assertNull($parent['periods'][2]['forecast']);
 
-        // Account forecast = sum of the parents; fee split and contribution are not forecast
+        // Account forecast = sum of the parents; the fee split is not forecast, the contribution is
         $acc = $r['account']['periods'][0]['forecast'];
         $this->assertEquals(4000, $acc['sales']);
         $this->assertEquals(150, $acc['amazonFees']);
         $this->assertNull($acc['fbaFees']);
-        $this->assertNull($acc['contributionProfit']);
+        $this->assertEquals(4000 - 150 - 300, $acc['contributionProfit']);
         $this->assertEquals(6000, $r['account']['month']['forecast']['sales']);
 
         $newBlock = collect($r['parents'])->firstWhere('key', 'B0NEW00001');
         $this->assertSame('New launch', $newBlock['title']);
         $this->assertEquals(0, $newBlock['periods'][0]['actual']['sales']);
-        $this->assertEquals(0, $newBlock['periods'][0]['vsForecast']['sales']);
+        $this->assertNull($newBlock['periods'][0]['vsForecast']);
+    }
+
+    public function test_a_completed_period_compares_the_actual_and_fills_actual_vs_forecast(): void
+    {
+        foreach (range(6, 10) as $d) {
+            $date = sprintf('2026-11-%02d', $d);
+            $this->metric($this->cat['a'], 'US', $date, ['promotion_value' => 3.00]);
+            $this->metric($this->cat['b'], 'US', $date, ['sales' => 200.00]);
+        }
+        Carbon::setTestNow(Carbon::parse('2026-11-12 12:00:00', 'America/New_York'));
+        $admin = $this->makeUser(Role::Admin);
+        $planId = $this->as($admin)->postJson('/api/targets/plans?client=acme', ['marketplace' => 'US', 'month' => '2026-11'])->assertCreated()->json('id');
+        DB::table('target_parent_values')->insert(['target_plan_id' => $planId, 'parent_asin' => 'B0TESTP001', 'period_number' => 1,
+            'metric' => 'sales', 'value' => 2500, 'source' => 'manual', 'created_at' => now(), 'updated_at' => now()]);
+
+        $p1 = collect($this->breakdown($admin)['parents'])->firstWhere('key', 'B0TESTP001')['periods'][0];
+        $this->assertSame('actual', $p1['basis']);
+        $this->assertEquals(3000, $p1['actual']['sales']);
+        $this->assertEquals(1.2, $p1['vsForecast']['sales']);  // 3000 of 2500
+        $this->assertEquals(5.0, $p1['wow']['sales']);         // 3000 vs 500
+        $this->assertEquals(2.75, $p1['yoy']['sales']);        // 3000 vs 800
+    }
+
+    public function test_the_active_parent_list_keeps_only_its_parents(): void
+    {
+        $admin = $this->makeUser(Role::Admin);
+        $this->as($admin)->putJson('/api/report-parents?client=acme', ['items' => [['asin' => 'B0TESTP001'], ['asin' => 'B0NODATA01', 'title' => 'Coming soon']]])->assertOk();
+
+        $r = $this->breakdown($admin);
+        $this->assertSame(['B0TESTP001', 'B0NODATA01'], array_column($r['parents'], 'key'));
+        $this->assertSame('active_parents', $r['accountSource']);
+        $this->assertSame(2, $r['activeParents']);
+        // The account block is the active parents' total (children A + B), not every product
+        $this->assertEquals(1500, $r['account']['periods'][0]['actual']['sales']);
+        $this->assertEquals(800, $r['account']['month']['ly']['sales']);
+
+        // The forecast editor lists the same parents
+        $keys = array_column($this->as($admin)->getJson('/api/targets/forecasts?client=acme&marketplace=US&month=2026-11')->assertOk()->json('parents'), 'key');
+        $this->assertEqualsCanonicalizing(['B0TESTP001', 'B0NODATA01'], $keys);
     }
 
     public function test_team_and_client_feedback_per_slot(): void

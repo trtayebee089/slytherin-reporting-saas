@@ -1,27 +1,11 @@
-import type {
-  MarketplaceCode,
-  ReportParent,
-  SellerboardParentImport,
-  SellerboardParentImportResult,
-} from '~/types/api'
+import type { ReportParent } from '~/types/api'
 
-/** Active parent list of the 10-day report (Overview › Period report) */
+/** Active parent list of the Target Planner's parent breakdown */
 export function useReportParents() {
   const filters = useFiltersStore()
   return useApiFetch<{ items: ReportParent[] }>('/report-parents', () => ({
     client: filters.client,
   }))
-}
-
-/** Recent Sellerboard "Products, group by parent" imports */
-export function useSellerboardParentImports() {
-  const filters = useFiltersStore()
-  return useApiFetch<{ items: SellerboardParentImport[] }>(
-    '/data-feeder/sellerboard-parents',
-    () => ({
-      client: filters.client,
-    }),
-  )
 }
 
 export function useParentReportActions() {
@@ -31,29 +15,6 @@ export function useParentReportActions() {
   return {
     saveParents(items: { asin: string; title?: string | null }[]) {
       return api.put<{ items: ReportParent[] }>('/report-parents', { items }, client())
-    },
-    importSellerboard(
-      file: File,
-      opts: {
-        marketplace: MarketplaceCode
-        periodStart?: string | null
-        periodEnd?: string | null
-        dryRun: boolean
-      },
-    ) {
-      const form = new FormData()
-      form.append('file', file)
-      form.append('marketplace', opts.marketplace)
-      form.append('dryRun', opts.dryRun ? '1' : '0')
-      if (opts.periodStart && opts.periodEnd) {
-        form.append('periodStart', opts.periodStart)
-        form.append('periodEnd', opts.periodEnd)
-      }
-      return api.upload<SellerboardParentImportResult>(
-        '/data-feeder/sellerboard-parents',
-        form,
-        client(),
-      )
     },
   }
 }

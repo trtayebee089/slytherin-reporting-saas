@@ -170,9 +170,11 @@ return [
             'period' => 'row_date',
             'requires' => ['market'],
             'fields' => [
-                // Text: a block may give a month ("Aug 2026*") instead of a date
-                'start_date' => ['type' => 'text', 'required' => true, 'label' => 'Start date', 'aliases' => ['Start Date', 'From']],
-                'end_date' => ['type' => 'text', 'required' => true, 'label' => 'End date', 'aliases' => ['End Date', 'To']],
+                // Text: a block may give a month ("Aug 2026*") instead of a date. Without date columns
+                // (Dashboard "Products, group by parent") the batch period is used: entered on upload,
+                // or read from the Sellerboard file name (…_DD_MM_YYYY-DD_MM_YYYY_…)
+                'start_date' => ['type' => 'text', 'required' => false, 'label' => 'Start date', 'aliases' => ['Start Date', 'From']],
+                'end_date' => ['type' => 'text', 'required' => false, 'label' => 'End date', 'aliases' => ['End Date', 'To']],
                 'asin' => ['type' => 'asin', 'required' => true, 'label' => 'ASIN', 'aliases' => ['ASIN']],
                 'sku' => ['type' => 'text', 'required' => false, 'label' => 'SKU', 'aliases' => ['SKU']],
                 'title' => ['type' => 'text', 'required' => false, 'label' => 'Product name', 'aliases' => ['Product', 'Product Name', 'Title']],

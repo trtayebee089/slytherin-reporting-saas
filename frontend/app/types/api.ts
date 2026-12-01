@@ -297,48 +297,12 @@ export interface PeriodTrendPoint {
 
 export interface ReportParent {
   asin: string
-  /** The parent's product name (Sellerboard, catalog, first child), else the typed label */
+  /** The parent's product name (catalog parent, else first child), else the typed label */
   title: string | null
   /** Short name typed into the list, if any */
   label: string | null
   /** Catalog products listed under this parent */
   children: number
-}
-
-export interface SellerboardParentImportResult {
-  id?: number
-  dryRun: boolean
-  marketplace: MarketplaceCode
-  periodStart: string
-  periodEnd: string
-  fileName: string
-  rows: number
-  parents: number
-  salesTotal: number
-  /** Parent rows already stored for this marketplace and period (replaced on import) */
-  replaces: number
-  activeMatched: number | null
-  activeMissing: string[]
-  items: {
-    asin: string
-    title: string
-    standalone: boolean
-    units: number
-    sales: number
-    active: boolean | null
-  }[]
-}
-
-export interface SellerboardParentImport {
-  id: number
-  marketplace: MarketplaceCode
-  periodStart: string
-  periodEnd: string
-  fileName: string
-  parents: number
-  salesTotal: number
-  by: string | null
-  at: string
 }
 
 /** One metric row of the report grid. Changes are relative (0.05 = +5%); null = no baseline. */
@@ -1789,9 +1753,11 @@ export interface TargetBreakdownPeriod {
 
 export interface TargetBreakdownBlockPeriod {
   number: number
+  /** What WoW / YoY compare: the actual once the period is complete, the prediction until then */
+  basis: 'actual' | 'prediction' | null
   /** Forecast ("PREDICTION ★") of the period; the account's is the sum of its parents */
   forecast: TargetBreakdownValues | null
-  /** Actual so far ÷ forecast (1 = 100 %) */
+  /** Actual ÷ forecast (1 = 100 %); null until the period is complete */
   vsForecast: TargetBreakdownValues | null
   /** Null until the period has elapsed days */
   actual: TargetBreakdownValues | null
@@ -1801,8 +1767,9 @@ export interface TargetBreakdownBlockPeriod {
   previousLy: TargetBreakdownValues
   ly: TargetBreakdownValues
   /**
-   * Changes against the same number of days of the previous window (wow) and of last year
-   * (yoy): relative for amounts and counts (0.12 = +12 %), point differences for ratios.
+   * Changes of the basis (prediction, or actual once complete) against the whole previous window
+   * (wow) and last year's period (yoy): relative for amounts and counts (0.12 = +12 %), point
+   * differences for ratios.
    */
   wow: TargetBreakdownValues | null
   yoy: TargetBreakdownValues | null
@@ -1811,6 +1778,7 @@ export interface TargetBreakdownBlockPeriod {
 export interface TargetBreakdownBlock {
   periods: TargetBreakdownBlockPeriod[]
   month: {
+    basis: 'actual' | 'prediction' | null
     actual: TargetBreakdownValues | null
     forecast: TargetBreakdownValues | null
     vsForecast: TargetBreakdownValues | null
@@ -1845,8 +1813,10 @@ export interface TargetBreakdownResponse {
   feedbackSide: TargetFeedbackSide
   /** Feedback slots that have text */
   feedback: TargetFeedbackSlot[]
-  /** Where the account block comes from: imported marketplace totals or per-ASIN facts */
-  accountSource: 'imported' | 'products'
+  /** Where the account block comes from: imported totals, per-ASIN facts, or the active parents' total */
+  accountSource: 'imported' | 'products' | 'active_parents'
+  /** Size of the active parent list (0 = every parent is shown) */
+  activeParents: number
   metrics: TargetBreakdownMetricDef[]
   periods: TargetBreakdownPeriod[]
   monthLy: TargetBreakdownRange

@@ -13,8 +13,6 @@ final class Facts
         'adSpend', 'adSales', 'adOrders', 'clicks', 'impressions',
         'spSpend', 'sbSpend', 'sdSpend', 'spSales', 'sbSales', 'sdSales',
         'referralFees', 'fbaFees', 'storage', 'refunds', 'cogs', 'promo',
-        // Added 1 Dec 2026 for the 10-day report: refunded units, PPC units
-        'refundUnits', 'adUnits',
     ];
 
     /** Fields that hold money (converted to USD when several marketplaces are rolled up) */

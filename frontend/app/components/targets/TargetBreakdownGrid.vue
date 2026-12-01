@@ -4,9 +4,10 @@
  * period with colour-coded columns (forecast grey, last year purple, previous days green,
  * changes amber, actuals lime), an account block and one block per parent ASIN.
  *
- * Per period: forecast ★, change vs the previous days, first days, actual, actual vs forecast,
- * change vs last year, same period last year (and the plan's target on the account block).
- * Changes are like for like: an in-progress period is compared with the same number of days.
+ * Per period, in the sheet's order (1 Dec 2026): previous days, WoW % Δ, prediction ★, actual vs
+ * forecast, actual, YoY % Δ, same period last year (and the plan's target on the account block).
+ * WoW / YoY compare the prediction until the period is complete ("proj"), then the actual; actual
+ * vs forecast stays empty until then. Only the active parent list's parents are shown when set.
  */
 import type {
   TargetBreakdownBlock,
@@ -80,9 +81,19 @@ function fmt(def: TargetBreakdownMetricDef, v: number | null | undefined): strin
   return formatMoney(def.cost && v !== 0 ? -v : v, props.data.currency, 2)
 }
 
-function change(def: TargetBreakdownMetricDef, c: number | null | undefined): BreakdownCell {
+/**
+ * WoW / YoY change. Until the period is complete it compares the prediction, marked "proj"
+ * (the sheet's "with Actual / Proj").
+ */
+function change(
+  def: TargetBreakdownMetricDef,
+  c: number | null | undefined,
+  basis: 'actual' | 'prediction' | null = 'actual',
+): BreakdownCell {
   if (c === null || c === undefined) return { text: '—', cls: 'text-dimmed' }
-  const text = def.kind === 'ratio' ? formatPoints(c) : formatPercent(c, 1, { signed: true })
+  const text =
+    (def.kind === 'ratio' ? formatPoints(c) : formatPercent(c, 1, { signed: true })) +
+    (basis === 'prediction' ? ' proj' : '')
   if (Math.abs(c) < 0.0005) return { text, cls: 'text-muted' }
   const good = def.direction === 'higher' ? c > 0 : c < 0
   return {
@@ -91,21 +102,20 @@ function change(def: TargetBreakdownMetricDef, c: number | null | undefined): Br
   }
 }
 
-/**
- * Actual vs forecast. Amounts and counts are judged against the share of the period that has
- * elapsed (40 % of the forecast after 4 of 10 days is on pace); ratios directly.
- */
-function versus(
-  def: TargetBreakdownMetricDef,
-  r: number | null | undefined,
-  pace: number,
-): BreakdownCell {
-  if (r === null || r === undefined) return { text: '—', cls: 'text-dimmed' }
-  const expected = def.kind === 'ratio' ? 1 : pace
-  const rel = expected > 0 ? r / expected : 1
-  const good = def.direction === 'higher' ? rel >= 0.97 : rel <= 1.03
+/** Actual vs forecast, filled once the period is complete: at or beyond the prediction is good */
+function versus(def: TargetBreakdownMetricDef, r: number | null | undefined): BreakdownCell {
+  if (r === null || r === undefined) return { text: '', cls: 'text-dimmed' }
+  const good = def.direction === 'higher' ? r >= 0.97 : r <= 1.03
   return { text: formatPercent(r, 1), bar: r, good }
 }
+
+const addDays = (d: string, n: number) => {
+  const t = new Date(`${d}T00:00:00Z`)
+  t.setUTCDate(t.getUTCDate() + n)
+  return t.toISOString().slice(0, 10)
+}
+const days = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1
 
 const val = (
   def: TargetBreakdownMetricDef,
@@ -124,79 +134,67 @@ const columns = computed<Column[]>(() => {
   props.data.periods.forEach((p, i) => {
     const group = `p${p.number}`
     const at = (b: TargetBreakdownBlock) => b.periods[i]!
-    const ord = ORDINAL[i] ?? `${i + 1}th`
-    const pace = p.days ? p.elapsedDays / p.days : 0
-    // Only one period is on screen, so each shows its own previous days
+    const complete = p.state === 'completed'
+    // The previous window's end is only sent once it has elapsed: its dates are known anyway
+    const prevTo = p.previous.to ?? addDays(p.start, -1)
+    // The sheet's layout: Previous · WoW · Prediction · Actual vs Forecast · Actual · YoY · Same period LY
     cols.push(
-      {
-        key: `${group}-prevly`,
-        group,
-        label: `Previous ${p.days} Days LY`,
-        dates: span(p.previousLy.from, p.previousLy.to),
-        tone: 'ly',
-        first: true,
-        cell: (b, d) => val(d, at(b).previousLy),
-      },
       {
         key: `${group}-prev`,
         group,
-        label: `Previous ${p.days} Days`,
-        dates: span(p.previous.from, p.previous.to),
+        label: `Previous ${days(p.previous.from, prevTo)} Days`,
+        dates: span(p.previous.from, prevTo),
         tone: 'prev',
+        first: true,
         cell: (b, d) => val(d, at(b).previous),
-      },
-      {
-        key: `${group}-forecast`,
-        group,
-        label: 'Forecast ★',
-        dates: span(p.start, p.end),
-        tone: 'forecast',
-        cell: (b, d) => val(d, at(b).forecast),
       },
       {
         key: `${group}-wow`,
         group,
         label: 'WoW % Δ',
-        dates: i === 0 ? 'vs previous days' : `vs ${ORDINAL[i - 1]} period`,
+        dates: 'with Actual / Proj',
         tone: 'change',
-        cell: (b, d) => change(d, at(b).wow?.[d.key]),
+        cell: (b, d) => change(d, at(b).wow?.[d.key], at(b).basis),
       },
       {
-        key: `${group}-check`,
+        key: `${group}-forecast`,
         group,
-        label: `${ord} ${props.data.checkpointDays} Days`,
-        dates: span(p.checkpoint.from, p.checkpoint.to),
-        tone: 'check',
-        cell: (b, d) => val(d, at(b).checkpoint),
-      },
-      {
-        key: `${group}-actual`,
-        group,
-        label: `${ord} ${p.days} Days`,
+        label: 'Prediction ★',
         dates: span(p.start, p.end),
-        tone: 'actual',
-        cell: (b, d) => bold(val(d, at(b).actual)),
+        tone: 'forecast',
+        cell: (b, d) => val(d, at(b).forecast),
       },
       {
         key: `${group}-vs`,
         group,
-        label: 'Actual vs Forecast',
-        dates: p.elapsedDays ? `${p.elapsedDays} of ${p.days} days` : 'Not started',
+        label: 'Actual vs. Forecast (%)',
+        dates: complete ? 'Actual ÷ prediction' : 'Once the period is complete',
         tone: 'change',
-        cell: (b, d) => versus(d, at(b).vsForecast?.[d.key], pace),
+        cell: (b, d) => versus(d, at(b).vsForecast?.[d.key]),
+      },
+      {
+        key: `${group}-actual`,
+        group,
+        label: `Actual ${p.days} Days`,
+        dates:
+          complete || !p.elapsedDays
+            ? span(p.start, p.end)
+            : `${span(p.start, p.end)} · ${p.elapsedDays} of ${p.days} days`,
+        tone: 'actual',
+        cell: (b, d) => bold(val(d, at(b).actual)),
       },
       {
         key: `${group}-yoy`,
         group,
         label: 'YoY % Δ',
-        dates: 'vs same days LY',
+        dates: 'with Actual / Proj',
         tone: 'change',
-        cell: (b, d) => change(d, at(b).yoy?.[d.key]),
+        cell: (b, d) => change(d, at(b).yoy?.[d.key], at(b).basis),
       },
       {
         key: `${group}-ly`,
         group,
-        label: 'Same Period LY',
+        label: 'Same Period Last Year',
         dates: span(p.ly.from, p.ly.to),
         tone: 'ly',
         cell: (b, d) => val(d, at(b).ly),
@@ -218,7 +216,7 @@ const columns = computed<Column[]>(() => {
 
   const monthName = formatDate(`${props.data.month}-01`, 'MMMM')
   const year = Number(props.data.month.slice(0, 4))
-  const days = props.data.periods.reduce((n, p) => n + p.days, 0)
+  const monthDays = props.data.periods.reduce((n, p) => n + p.days, 0)
   const elapsed = props.data.periods.reduce((n, p) => n + p.elapsedDays, 0)
   cols.push(
     {
@@ -233,7 +231,7 @@ const columns = computed<Column[]>(() => {
     {
       key: 'm-forecast',
       group: 'month',
-      label: 'Forecast ★',
+      label: 'Prediction ★',
       dates: `${monthName} ${year}`,
       tone: 'forecast',
       cell: (b, d) => bold(val(d, b.month.forecast)),
@@ -249,18 +247,18 @@ const columns = computed<Column[]>(() => {
     {
       key: 'm-vs',
       group: 'month',
-      label: 'Actual vs Forecast',
-      dates: `${elapsed} of ${days} days`,
+      label: 'Actual vs. Forecast (%)',
+      dates: elapsed >= monthDays ? 'Actual ÷ prediction' : `${elapsed} of ${monthDays} days`,
       tone: 'change',
-      cell: (b, d) => versus(d, b.month.vsForecast?.[d.key], days ? elapsed / days : 0),
+      cell: (b, d) => versus(d, b.month.vsForecast?.[d.key]),
     },
     {
       key: 'm-yoy',
       group: 'month',
       label: 'YoY % Δ',
-      dates: 'vs same days LY',
+      dates: 'with Actual / Proj',
       tone: 'change',
-      cell: (b, d) => change(d, b.month.yoy?.[d.key]),
+      cell: (b, d) => change(d, b.month.yoy?.[d.key], b.month.basis),
     },
   )
   const mt = targets.value?.month
@@ -403,8 +401,17 @@ const parents = computed<TargetBreakdownParent[]>(() => {
 
 const monthTitle = computed(() => formatDate(`${props.data.month}-01`, 'MMMM YYYY').toUpperCase())
 
+/* ── Active parent list: only these parents are shown, and the account is their total ── */
+const { data: activeList, refresh: refreshActive } = useReportParents()
+const parentsOpen = ref(false)
+const canEditParents = useCan('feeder.products')
+function onParentsSaved() {
+  refreshActive()
+  emit('changed')
+}
+
 const LEGEND = [
-  ['Forecast', 'bg-slate-500/40'],
+  ['Prediction', 'bg-slate-500/40'],
   ['Last year', 'bg-violet-500/40'],
   ['Previous days', 'bg-emerald-500/40'],
   ['Actual', 'bg-lime-400/50'],
@@ -434,6 +441,14 @@ const cellCls = (c: Column) => [
         aria-label="Search parents"
       />
       <div class="flex flex-wrap items-center gap-3 text-xs text-muted">
+        <UButton
+          color="neutral"
+          variant="outline"
+          size="xs"
+          icon="i-lucide-list-filter"
+          :label="data.activeParents ? `Active parents (${data.activeParents})` : 'Active parents'"
+          @click="parentsOpen = true"
+        />
         <span>{{ plural(parents.length, 'parent') }}</span>
         <span v-for="[label, color] in LEGEND" :key="label" class="inline-flex items-center gap-1"
           ><span class="size-2.5 rounded-sm" :class="color" />{{ label }}</span
@@ -552,11 +567,15 @@ const cellCls = (c: Column) => [
               <p class="mt-2 text-xs font-normal text-muted">
                 Account total ·
                 {{
-                  data.accountSource === 'imported' ? 'imported marketplace totals' : 'all products'
+                  data.accountSource === 'active_parents'
+                    ? `${data.activeParents} active parents`
+                    : data.accountSource === 'imported'
+                      ? 'imported marketplace totals'
+                      : 'all products'
                 }}
               </p>
               <p class="mt-1 text-xs font-normal text-muted">
-                Forecast = sum of the parent forecasts
+                Prediction = sum of the parent forecasts
               </p>
               <div class="mt-4 text-left font-normal">
                 <TargetFeedbackCell
@@ -701,6 +720,13 @@ const cellCls = (c: Column) => [
         />
       </div>
     </div>
+
+    <ActiveParentsModal
+      v-model:open="parentsOpen"
+      :parents="activeList?.items ?? []"
+      :can-edit="canEditParents"
+      @saved="onParentsSaved"
+    />
 
     <TargetFeedbackModal
       v-model:open="feedbackOpen"

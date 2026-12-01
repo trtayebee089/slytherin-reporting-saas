@@ -48,12 +48,12 @@ class TargetForecastService
             }
         }
 
-        $keys = array_values(array_unique(array_map('strval', [
+        $keys = $this->breakdown->onlyActive($client, array_values(array_unique(array_map('strval', [
             ...$this->breakdown->catalogParents($client, $scope->marketplaces),
             ...array_keys($bases['ly']),
             ...array_keys($bases['previous']),
             ...array_keys($current),
-        ])));
+        ]))));
         $info = $this->breakdown->parentInfo($client, $keys, $scope->marketplaces);
 
         $rows = [];

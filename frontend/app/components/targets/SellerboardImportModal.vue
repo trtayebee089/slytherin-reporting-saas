@@ -31,7 +31,7 @@ const REPORTS = {
     label: 'Products report (per product, date range)',
     importType: 'product_period_report',
     source: 'sellerboard_products',
-    hint: 'The Product Performance CSV: Sellerboard › Dashboard › Products, one block per date range stacked in one file (blocks may overlap, "Aug 2026*" = the whole month). SKU rows are summed per ASIN and parent total rows are skipped, so nothing is counted twice. Each range is spread evenly over its days; where ranges overlap, the 1–10 / 11–20 / 21–end block wins, else the shortest.',
+    hint: 'The Product Performance CSV: Sellerboard › Dashboard › Products, one block per date range stacked in one file (blocks may overlap, "Aug 2026*" = the whole month). SKU rows are summed per ASIN and parent total rows are skipped, so nothing is counted twice. Each range is spread evenly over its days; where ranges overlap, the 1–10 / 11–20 / 21–end block wins, else the shortest. The Dashboard export "Products, group by parent" (XLSX, no date columns) works too: its period comes from the file name (…_01_12_2025-10_12_2025_…).',
   },
   orders: {
     label: 'Orders report (per order line)',

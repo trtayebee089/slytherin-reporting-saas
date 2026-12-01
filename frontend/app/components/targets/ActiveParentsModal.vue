@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * The 10-day report's active parent list: only these parent ASINs (and their child products)
- * count in the report. Pasted as one parent per line, ASIN first, an optional name after it.
+ * The Target Planner's active parent list: only these parent ASINs (and their child products)
+ * are shown in the parent breakdown. Pasted as one parent per line, ASIN first, an optional name after it.
  * An empty list means every product counts.
  */
 import type { ReportParent } from '~/types/api'
@@ -38,8 +38,8 @@ async function save() {
         ? `${plural(res.items.length, 'active parent')} saved`
         : 'Active parent list cleared',
       description: res.items.length
-        ? 'The 10-day report now counts only these parents.'
-        : 'The 10-day report counts every product again.',
+        ? 'The parent breakdown and forecasts now show only these parents.'
+        : 'Every parent is shown again.',
       color: 'success',
       icon: 'i-lucide-check',
     })
@@ -57,7 +57,7 @@ async function save() {
   <UModal
     v-model:open="open"
     title="Active parent list"
-    description="Only these parents count in the 10-day report. Everything else is left out."
+    description="Only these parents are shown in the parent breakdown and forecasts; the account block is their total."
     :ui="{ content: 'sm:max-w-2xl' }"
   >
     <template #body>

@@ -183,33 +183,28 @@ Orders, Refunds, Amazon Fees, Cost of Goods, Marketplace/Country, Currency, Peri
 (the workbook mixes SEK/PLN with EUR) are stored as given with a warning; **no FX conversion**
 (Open Questions §5). Natural key: client + source + marketplace + period start + period end.
 
-### Sellerboard Dashboard "Products, group by parent" → parent period metrics (`sellerboard_parent_metrics`)
+### Sellerboard Dashboard "Products, group by parent" (Products report, no date columns)
 
-Added 1 Dec 2026 for the Overview 10-day report. Imported from **Overview › Period report ›
-Import Sellerboard** (not the generic import flow): `POST /data-feeder/sellerboard-parents`
-(multipart `file`, `marketplace`, optional `periodStart`/`periodEnd`, `dryRun`; `feeder.import`).
-The file is Sellerboard › Dashboard › Products, group by parent › Export, e.g.
-`WavesRx_Dashboard_Products_Group_by_Parent_01_12_2025-10_12_2025_(…)_sellerboard.com.xlsx`.
+Added 1 Dec 2026. The Dashboard export "Products, group by parent" (XLSX, e.g.
+`WavesRx_Dashboard_Products_Group_by_Parent_01_12_2025-10_12_2025_(…)_sellerboard.com.xlsx`) is
+imported as a **Products report** (`product_period_report`, source `sellerboard_products`), from
+Data Feeder › Import or Target Planner › Import Sellerboard report. It has the same columns as the
+stacked Products CSV but **no Start / End date columns**:
 
-- **Layout.** Header on row 1 (`Product, ASIN, SKU, Units, Refunds, Sales, Promo, Ads`, the ad
-  types, `Refund cost, Amazon fees, Cost of Goods, …, Gross profit, Net profit, …, Sessions, …`).
-  A **parent row** has no SKU and carries the parent's totals; its **child rows** follow, each
-  with a SKU and a second name line `COG: x / Price: y` (skipped: already in the parent's totals).
-  A SKU row **without** that line is a product without variations: it becomes its own parent and
-  several SKUs of the same ASIN are added up.
-- **Period** comes from the file name (`DD_MM_YYYY-DD_MM_YYYY`) unless entered; there is no
-  marketplace column, so it is chosen on upload.
-- **Stored** per parent: units, refund units, sales, promo, ads (total and SP/SD/SB/SBV), refund
-  cost, Amazon fees, COGS, gross and net profit (reference), sessions. Costs are exported negative
-  and stored as amounts spent. A newer file of the same marketplace and period **replaces** the
-  older one. Audited as `sellerboard_parents.imported`.
-- Verified with the WavesRx export for 1–10 Dec 2025: 153 rows → 45 parents (25 with sales),
-  $34,974.32 sales and 672 units, equal to the sum of its child rows.
+- **Period**: read from the file name (`DD_MM_YYYY-DD_MM_YYYY`) on upload, or entered as the batch
+  period; without either the preview asks for it.
+- **Rows**: a parent total row (no SKU) only names the parent; its child rows (a second name line
+  `COG: x / Price: y`) are imported per ASIN under that parent, including children with ad costs
+  only after the parent's sales are used up. A SKU row without that line is a product without
+  variations (its own parent); several SKUs of one ASIN are summed. Figures are spread evenly over
+  the period's days, like every Products report.
+- Verified with the WavesRx export for 1–10 Dec 2025: 910 ASIN-days, 0 rejected; $34,974.32 sales,
+  672 units, $7,124.36 ads and $10,823.18 COGS, equal to the file, per parent too.
 
-**Active parent list** (`report_parents`, Overview › Period report › Active parents; `GET
-/report-parents` with `overview.view`, `PUT` with `feeder.products`): when set, the 10-day report
-counts only these parent ASINs (Sellerboard rows by parent ASIN, daily facts by the products whose
-parent ASIN or own ASIN is listed). Empty = every product counts.
+**Active parent list** (`report_parents`; Target Planner › Parent breakdown › Active parents;
+`GET /report-parents` with `targets.view`, `PUT` with `feeder.products`): when set, the parent
+breakdown and the forecast editor show only these parent ASINs, and the breakdown's account block
+is their total. Empty = every parent.
 
 ### Generic CSV/XLSX
 

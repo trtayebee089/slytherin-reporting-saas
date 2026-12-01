@@ -50,8 +50,7 @@ class TargetBreakdownService
         'cogs' => ['Cost of goods', 'money', 'lower', true, true],
         'adSpend' => ['PPC spend', 'money', 'lower', true, false],
         'tacos' => ['TACoS', 'ratio', 'lower', false, false],
-        'netProfit' => ['Net profit', 'money', 'higher', false, true],
-        'margin' => ['Margin', 'ratio', 'higher', false, true],
+        // Contribution profit and margin replace net profit and margin (requested by Roger, 1 Dec 2026)
         'contributionProfit' => ['Contribution profit', 'money', 'higher', false, true],
         'contributionMargin' => ['Contribution margin', 'ratio', 'higher', false, true],
         'sessions' => ['Sessions', 'count', 'higher', false, false],
@@ -59,7 +58,7 @@ class TargetBreakdownService
     ];
 
     /** Rows only the account block shows (the sheet's parent blocks do not split fees) */
-    private const ACCOUNT_ONLY = ['fbaFees', 'referralFees', 'contributionProfit', 'contributionMargin'];
+    private const ACCOUNT_ONLY = ['fbaFees', 'referralFees'];
 
     /** Plan metrics whose definition matches a breakdown row (the plan's net profit does not) */
     private const PLAN_METRICS = ['sales', 'units', 'adSpend', 'tacos'];
@@ -68,7 +67,25 @@ class TargetBreakdownService
         private readonly MetricsRepository $metrics,
         private readonly TargetPerformanceService $tracker,
         private readonly TargetPlanService $plans,
+        private readonly ActiveParentList $parentList,
     ) {}
+
+    /**
+     * Parent keys narrowed to the client's active parent list (in the list's order of the input,
+     * plus listed parents with no data yet). Unchanged when there is no list.
+     *
+     * @param  list<string>  $keys
+     * @return list<string>
+     */
+    public function onlyActive(Client $client, array $keys): array
+    {
+        $active = $this->parentList->activeAsins($client);
+        if (! $active) {
+            return $keys;
+        }
+
+        return array_values(array_unique([...array_filter($keys, fn ($k) => isset($active[$k])), ...array_map('strval', array_keys($active))]));
+    }
 
     /** @return array<string, mixed> TargetBreakdownResponse */
     public function breakdown(Client $client, User $user, string $marketplace, int $year, int $month): array
@@ -154,6 +171,19 @@ class TargetBreakdownService
 
         // Forecasts per parent and period; the account forecast is their sum
         $forecasts = $this->forecasts($plan);
+
+        // Active parent list: only these parents are shown, and the account block is their total
+        $active = $this->parentList->activeAsins($client);
+        if ($active) {
+            $forecasts = array_intersect_key($forecasts, $active);
+            $parentDays = array_intersect_key($parentDays, $active);
+            $accountDays = [];
+            foreach ($parentDays as $byDate) {
+                foreach ($byDate as $date => $f) {
+                    $accountDays[$date] = Facts::add($accountDays[$date] ?? Facts::empty(), $f);
+                }
+            }
+        }
         $accountForecast = [];
         foreach ($forecasts as $byPeriod) {
             foreach ($byPeriod as $n => $f) {
@@ -167,11 +197,11 @@ class TargetBreakdownService
             + ['targets' => $this->targets($plan, array_intersect(self::PLAN_METRICS, $keys))];
 
         // Every parent of the catalog listed in this scope, plus any with data or a forecast
-        $keysOfParents = array_values(array_unique(array_map('strval', [
+        $keysOfParents = $this->onlyActive($client, array_values(array_unique(array_map('strval', [
             ...$this->catalogParents($client, $scope->marketplaces),
             ...array_keys($parentDays),
             ...array_keys($forecasts),
-        ])));
+        ]))));
         $info = $this->parentInfo($client, $keysOfParents, $scope->marketplaces);
         $parents = [];
         foreach ($keysOfParents as $parent) {
@@ -194,7 +224,8 @@ class TargetBreakdownService
             'hasForecast' => $forecasts !== [],
             'feedbackSide' => TargetFeedback::sideOf($user),
             'feedback' => $this->feedback($plan),
-            'accountSource' => $this->metrics->hasImported($client->id) ? 'imported' : 'products',
+            'accountSource' => $active ? 'active_parents' : ($this->metrics->hasImported($client->id) ? 'imported' : 'products'),
+            'activeParents' => count($active),
             'metrics' => array_map(fn ($k) => $this->definition($k, in_array($k, self::ACCOUNT_ONLY, true)), $keys),
             'periods' => array_values(array_map(fn ($w) => [
                 'number' => $w['period']['number'],
@@ -223,6 +254,7 @@ class TargetBreakdownService
     {
         $periods = [];
         $monthForecast = null;
+        $monthComplete = true;
         foreach ($windows as $number => $w) {
             $v = [];
             foreach ($w['ranges'] as $name => [$from, $to]) {
@@ -232,17 +264,23 @@ class TargetBreakdownService
             if (isset($forecast[$number])) {
                 $monthForecast = Facts::add($monthForecast ?? Facts::empty(), $forecast[$number]);
             }
+            // WoW and YoY use the prediction while actual data is pending and switch to the actual
+            // once the whole period is loaded; actual vs forecast stays empty until then
+            $complete = $w['state'] === Pacing::COMPLETED;
+            $monthComplete = $monthComplete && $complete;
+            $basis = $complete ? $v['actual'] : $fc;
             $periods[] = [
                 'number' => $number,
+                'basis' => $basis === null ? null : ($complete ? 'actual' : 'prediction'),
                 'forecast' => $fc,
-                'vsForecast' => $this->ratioTo($v['actual'], $fc, $keys),
+                'vsForecast' => $complete ? $this->ratioTo($v['actual'], $fc, $keys) : null,
                 'actual' => $v['actual'],
                 'checkpoint' => $v['checkpoint'],
                 'previous' => $v['previous'],
                 'previousLy' => $v['previousLy'],
                 'ly' => $v['ly'],
-                'wow' => $this->changes($v['actual'], $v['previousToDate'], $keys),
-                'yoy' => $this->changes($v['actual'], $v['lyToDate'], $keys),
+                'wow' => $this->changes($basis, $v['previous'], $keys),
+                'yoy' => $this->changes($basis, $v['ly'], $keys),
             ];
         }
         $m = [];
@@ -251,15 +289,17 @@ class TargetBreakdownService
         }
 
         $mf = $monthForecast !== null ? $this->forecastValues($monthForecast, $keys) : null;
+        $monthBasis = $monthComplete ? $m['actual'] : $mf;
 
         return [
             'periods' => $periods,
             'month' => [
+                'basis' => $monthBasis === null ? null : ($monthComplete ? 'actual' : 'prediction'),
                 'actual' => $m['actual'],
                 'forecast' => $mf,
-                'vsForecast' => $this->ratioTo($m['actual'], $mf, $keys),
+                'vsForecast' => $monthComplete ? $this->ratioTo($m['actual'], $mf, $keys) : null,
                 'ly' => $m['ly'],
-                'yoy' => $this->changes($m['actual'], $m['lyToDate'], $keys),
+                'yoy' => $this->changes($monthBasis, $m['ly'], $keys),
             ],
         ];
     }
@@ -282,8 +322,8 @@ class TargetBreakdownService
     {
         $safe = fn (float $n, float $d) => $d != 0.0 ? $n / $d : null;
         $fees = $f['referralFees'] + $f['fbaFees'] + $f['storage'];
-        $net = $f['sales'] - $f['promo'] - $f['refunds'] - $fees - $f['cogs'] - $f['adSpend'];
-        $contribution = $f['sales'] - $f['refunds'] - $f['fbaFees'] - $f['referralFees'] - $f['cogs'] - $f['adSpend'];
+        // The sheet's contribution profit: sales − promo − refund cost − Amazon fees − COGS − advertising
+        $contribution = $f['sales'] - $f['promo'] - $f['refunds'] - $fees - $f['cogs'] - $f['adSpend'];
         $all = [
             'sales' => $f['sales'],
             'units' => $f['units'],
@@ -296,8 +336,6 @@ class TargetBreakdownService
             'cogs' => $f['cogs'],
             'adSpend' => $f['adSpend'],
             'tacos' => $safe($f['adSpend'], $f['sales']),
-            'netProfit' => $net,
-            'margin' => $safe($net, $f['sales']),
             'contributionProfit' => $contribution,
             'contributionMargin' => $safe($contribution, $f['sales']),
             'sessions' => $f['sessions'],
@@ -497,7 +535,8 @@ class TargetBreakdownService
     private function forecastValues(array $facts, array $keys): array
     {
         $v = $this->values($facts, $keys);
-        foreach (['fbaFees', 'referralFees', 'contributionProfit', 'contributionMargin'] as $k) {
+        // Forecast fees are one figure: the split stays empty, the contribution uses the total
+        foreach (['fbaFees', 'referralFees'] as $k) {
             if (array_key_exists($k, $v)) {
                 $v[$k] = null;
             }

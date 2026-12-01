@@ -46,8 +46,6 @@ class MetricsRepository
         'cogs' => 'm.cogs',
         // Promotion discounts as a positive cost (null when the source does not report them)
         'promo' => 'ABS(COALESCE(m.promotion_value, 0))',
-        'refundUnits' => 'COALESCE(m.refund_units, 0)',
-        'adUnits' => 'COALESCE(m.ppc_units, m.ad_orders)',
     ];
 
     /**
@@ -77,8 +75,6 @@ class MetricsRepository
         'refunds' => 'COALESCE(i.refund_cost, 0)',
         'cogs' => 'COALESCE(i.cost_of_goods, 0)',
         'promo' => 'ABS(COALESCE(i.promotion_value, 0))',
-        'refundUnits' => 'COALESCE(i.refund_units, 0)',
-        'adUnits' => 'i.ppc_units',
     ];
 
     /**

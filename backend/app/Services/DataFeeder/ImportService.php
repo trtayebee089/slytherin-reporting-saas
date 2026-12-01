@@ -53,6 +53,8 @@ class ImportService
         if ($replay) {
             throw new HttpException(409, "This file was already imported (import #{$replay->id}). Nothing new to import.");
         }
+        // Sellerboard Dashboard exports name their period: "…_01_12_2025-10_12_2025_(…).xlsx"
+        $namePeriod = $type === 'product_period_report' ? self::periodFromName($file->getClientOriginalName()) : null;
 
         $path = Storage::disk('local')->putFileAs("imports/{$client->id}", $file, Str::uuid()->toString().'.'.$format);
 
@@ -69,8 +71,8 @@ class ImportService
             'file_format' => $format,
             'market' => $options['market'] ?? null,
             'currency' => $options['currency'] ?? null,
-            'period_start' => $options['periodStart'] ?? null,
-            'period_end' => $options['periodEnd'] ?? null,
+            'period_start' => $options['periodStart'] ?? $namePeriod[0] ?? null,
+            'period_end' => $options['periodEnd'] ?? $namePeriod[1] ?? null,
             'date_format' => $options['dateFormat'] ?? 'auto',
         ]);
 
@@ -368,6 +370,16 @@ class ImportService
                 } elseif (! in_array($batch->market, $batch->client->marketplaceCodes(), true)) {
                     $errors['market'] = "{$batch->client->name} does not sell in {$batch->market}. Add the marketplace in Settings › Clients first.";
                 }
+                // Products report without date columns (Dashboard "group by parent"): the batch period
+                if ($batch->import_type === 'product_period_report') {
+                    $m = $batch->mapping ?? [];
+                    $hasDates = isset($m['start_date'], $m['end_date']);
+                    if (! $hasDates && (! $batch->period_start || ! $batch->period_end)) {
+                        $errors['periodStart'] = 'Map the start and end date columns, or enter the period start and end (a Sellerboard file name with its dates fills them in).';
+                    } elseif (! $hasDates && $batch->period_start->gt($batch->period_end)) {
+                        $errors['periodEnd'] = 'The period ends before it starts.';
+                    }
+                }
                 break;
             case 'marketplace_period_metrics':
                 if (! isset($batch->mapping['market']) && ! $batch->market) {
@@ -424,30 +436,40 @@ class ImportService
         $m = $batch->mapping ?? [];
         /** Open parent group: [ASIN, units and sales its SKU rows below still have to add up to] */
         $group = null;
+        /** Parent of the latest group: later "COG / Price" child lines (no sales, only ad costs) still belong to it */
+        $lastParent = null;
         $parentRows = 0;
         $catalogParents = $isReport
             ? array_flip(Product::query()->where('client_id', $batch->client_id)->where('is_parent', true)->pluck('asin')->all())
             : [];
+        // Dashboard "Products, group by parent" has no date columns: every row covers the batch period
+        $hasDates = isset($m['start_date'], $m['end_date']);
+        $batchRange = $isReport && ! $hasDates && $batch->period_start && $batch->period_end
+            ? [$batch->period_start->toDateString(), $batch->period_end->toDateString()]
+            : null;
 
         foreach ($this->reader($batch)->rows($batch->sheet_name, $limits['max_columns']) as $n => $cells) {
             if ($n <= $batch->header_row) {
                 continue;
             }
-            if ($isReport && isset($m['start_date'], $m['end_date'], $m['asin'])) {
-                $from = $cells[$m['start_date']] ?? null;
-                $to = $cells[$m['end_date']] ?? null;
-                if (! ValueParser::isEmpty($from) && ! ValueParser::isEmpty($to)) {
-                    if ($range !== [$from, $to]) {
-                        $group = null;
+            if ($isReport && isset($m['asin'])) {
+                if ($hasDates) {
+                    $from = $cells[$m['start_date']] ?? null;
+                    $to = $cells[$m['end_date']] ?? null;
+                    if (! ValueParser::isEmpty($from) && ! ValueParser::isEmpty($to)) {
+                        if ($range !== [$from, $to]) {
+                            $group = null;
+                            $lastParent = null;
+                        }
+                        $range = [$from, $to];
                     }
-                    $range = [$from, $to];
-                }
-                $data = array_diff_key($m, array_flip(['start_date', 'end_date']));
-                if (! array_filter($data, fn ($i) => ! ValueParser::isEmpty($cells[$i] ?? null))) {
-                    // Only the range's dates, nothing else: a spacer row between blocks
-                    $skipped++;
+                    $data = array_diff_key($m, array_flip(['start_date', 'end_date']));
+                    if (! array_filter($data, fn ($i) => ! ValueParser::isEmpty($cells[$i] ?? null))) {
+                        // Only the range's dates, nothing else: a spacer row between blocks
+                        $skipped++;
 
-                    continue;
+                        continue;
+                    }
                 }
                 // A block's own header row ("16-Mar-25, 31-Mar-25, Product, ASIN, …") only opens the block
                 if (ValueParser::headerKey(SheetReader::display($cells[$m['asin']] ?? null)) === ValueParser::headerKey('ASIN')) {
@@ -456,7 +478,7 @@ class ImportService
                     continue;
                 }
                 // An extra SKU line may come without dates: it belongs to the block above
-                if ($range && ValueParser::isEmpty($from) && ValueParser::isEmpty($to) && ! ValueParser::isEmpty($cells[$m['asin']] ?? null)) {
+                if ($hasDates && $range && ValueParser::isEmpty($from) && ValueParser::isEmpty($to) && ! ValueParser::isEmpty($cells[$m['asin']] ?? null)) {
                     [$cells[$m['start_date']], $cells[$m['end_date']]] = $range;
                 }
                 // A parent's total row (no SKU, or a parent ASIN in the catalog); its SKU rows follow.
@@ -472,6 +494,7 @@ class ImportService
                     } catch (InvalidArgumentException) {
                         $group = null;
                     }
+                    $lastParent = $group[0] ?? null;
                     $parentRows++;
 
                     continue;
@@ -516,6 +539,9 @@ class ImportService
             $warnings = [];
             $record = null;
             $key = null;
+            if ($batchRange) {
+                [$parsed['start_date'], $parsed['end_date']] = $batchRange;
+            }
             if (! $errors) {
                 try {
                     [$key, $record, $warnings] = $this->buildRecord($batch, $parsed);
@@ -532,6 +558,12 @@ class ImportService
                     if ($group[1] <= 0 && bccomp($group[2], '0.01', 2) < 0) {
                         $group = null;
                     }
+                } elseif ($lastParent !== null && preg_match('~\R\s*COG:~u', (string) ($parsed['title'] ?? ''))) {
+                    // A "COG / Price" line is a child row: once the parent's sales are used up, the remaining
+                    // children (no sales, only ad costs) still belong to it
+                    $record['parent_asin'] = $lastParent === $record['asin'] ? null : $lastParent;
+                } else {
+                    $lastParent = null; // a product without variations ends the group
                 }
                 // Collected per block and ASIN; the day rows are written once the whole file is read
                 $b = $record['period_start'].'|'.$record['period_end'];
@@ -1051,6 +1083,21 @@ class ImportService
         } catch (InvalidArgumentException $e) {
             throw new InvalidArgumentException("$label: {$e->getMessage()}");
         }
+    }
+
+    /** "…_01_12_2025-10_12_2025_…" → ['2025-12-01', '2025-12-10'] (Sellerboard file names use DD_MM_YYYY) */
+    public static function periodFromName(?string $name): ?array
+    {
+        if (! $name || ! preg_match('/(\d{2})_(\d{2})_(\d{4})-(\d{2})_(\d{2})_(\d{4})/', $name, $m)) {
+            return null;
+        }
+        if (! checkdate((int) $m[2], (int) $m[1], (int) $m[3]) || ! checkdate((int) $m[5], (int) $m[4], (int) $m[6])) {
+            return null;
+        }
+        $from = "$m[3]-$m[2]-$m[1]";
+        $to = "$m[6]-$m[5]-$m[4]";
+
+        return $from <= $to ? [$from, $to] : null;
     }
 
     /** A range that is exactly a target period: 1–10, 11–20 or 21–end of one month */

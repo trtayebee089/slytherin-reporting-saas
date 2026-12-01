@@ -179,20 +179,20 @@ in `frontend/app/types/api.ts`. All are implemented in Laravel and persisted in 
 
 `OverviewResponse.scorecard` blocks carry `channel` (`amazon` \| `shopify`); a Shopify (US) block is added when the client has Shopify data, the marketplace filter is ALL or US and no product filter is set. `AskResponse.engine` says who worded the answer. Import types `shopify_daily_metrics` and `shopify_period_costs` and sources `shopify` and `meta_ads` were added (data-feeder.md).
 
-### Added on 1 December 2026: 10-day report
+### Added on 1 December 2026: Parent breakdown in the sheet's layout
 
-| Method & path                         | Permission                       | Body / query                                                     | Response                              | Notes |
-| ------------------------------------- | -------------------------------- | ---------------------------------------------------------------- | ------------------------------------- | ----- |
-| `GET /overview` (new field `tenDay`)  | `overview.view`                  | optional `tenDay=YYYY-MM-DD` (any day of the period to show)     | `OverviewResponse.tenDay: TenDayReport` | Per Amazon marketplace: previous 10 days, prediction, actual, actual ÷ prediction, WoW / YoY (against the actual once the period is complete, the prediction until then), same period last year. Periods are the Target Planner's (1–10, 11–20, 21–end); default = the period after the newest data day. Cost and profit rows need `profit.view` |
-| `GET /report-parents`                 | `overview.view`                  | –                                                                | `{ items: ReportParent[] }`           | The active parent list |
-| `PUT /report-parents`                 | `feeder.products` (A, TL)        | `{ items: { asin, title? }[] }` (≤ 500)                          | `{ items: ReportParent[] }`           | Replaces the list; empty = every product counts; audited |
-| `GET /data-feeder/sellerboard-parents` | `feeder.view`                   | –                                                                | `{ items: SellerboardParentImport[] }` | Last 25 imports |
-| `POST /data-feeder/sellerboard-parents` | `feeder.import`, imports throttle | multipart `file`, `marketplace`, `periodStart?`, `periodEnd?`, `dryRun?` | `SellerboardParentImportResult` (200 dry run, 201) | See data-feeder.md |
+| Method & path           | Permission                | Body / query                            | Response                  | Notes |
+| ----------------------- | ------------------------- | --------------------------------------- | ------------------------- | ----- |
+| `GET /report-parents`   | `targets.view`            | –                                       | `{ items: ReportParent[] }` | The active parent list; `title` is the catalog name, `label` the typed short name |
+| `PUT /report-parents`   | `feeder.products` (A, TL) | `{ items: { asin, title? }[] }` (≤ 500) | `{ items: ReportParent[] }` | Replaces the list; empty = every parent; audited |
 
-`OverviewResponse.scorecard` is unchanged (Ask the Data and the Shopify block still use it); the
-Overview page shows `tenDay` for Amazon and only the scorecard's Shopify block. New reporting facts
-`promo`, `refundUnits` and `adUnits` (PPC units, else ad orders) are read from the stored
-promotion value, refund units and PPC units.
+`GET /targets/breakdown`: each period (and the month) has `basis` (`actual` once the period is
+complete, `prediction` before, null without a forecast); `wow` / `yoy` compare the basis with the
+whole previous window and last year's period; `vsForecast` is null until the period is complete.
+Net profit and margin are replaced by contribution profit and margin (sales − promo − refund cost −
+Amazon fees − COGS − advertising), now on parent blocks too. New `activeParents` and
+`accountSource: 'active_parents'`. The Products report import (`product_period_report`) accepts files
+without date columns (period from the batch or the file name).
 
 ### Added on 12 November 2026: Target Planner
 
