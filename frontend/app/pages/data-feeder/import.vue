@@ -19,7 +19,7 @@ const actions = useDataFeederActions()
 const { data: meta } = useDataFeederMeta()
 
 /** Header-only CSV with the product catalog columns (public/templates) */
-const PRODUCT_TEMPLATE = '/templates/product-catalog-template.csv'
+const PRODUCT_TEMPLATE = '/templates/product-catalog-template.csv?v=2'
 
 /* ── Step 1: choose what the file is ── */
 /** Select sentinels (select options cannot have empty values) */

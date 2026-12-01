@@ -11,7 +11,7 @@ const canManage = useCan('feeder.products')
 const canImport = useCan('feeder.import')
 const addOpen = ref(false)
 const importTo = { path: '/data-feeder/import', query: { type: 'products' } }
-const TEMPLATE = '/templates/product-catalog-template.csv'
+const TEMPLATE = '/templates/product-catalog-template.csv?v=2'
 
 const view = useLocalStorage<'grid' | 'list'>('products:view', 'grid', { initOnMounted: true })
 const searchInput = ref('')
