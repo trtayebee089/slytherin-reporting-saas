@@ -25,6 +25,29 @@ class ActiveParentList
     }
 
     /**
+     * The parent buckets the list stands for: an entry that is a child in the catalog stands for
+     * its parent (the breakdown never shows children; their figures are in the parent's block).
+     *
+     * @return array<string, true> parent ASIN => true (empty: no list)
+     */
+    public function parentKeys(Client $client): array
+    {
+        $asins = array_map('strval', array_keys($this->activeAsins($client)));
+        if (! $asins) {
+            return [];
+        }
+        $parentOf = DB::table('products')->where('client_id', $client->id)->whereIn('asin', $asins)
+            ->whereNotNull('parent_asin')->where('parent_asin', '!=', '')->pluck('parent_asin', 'asin')->all();
+
+        $out = [];
+        foreach ($asins as $a) {
+            $out[(string) ($parentOf[$a] ?? $a)] = true;
+        }
+
+        return $out;
+    }
+
+    /**
      * The list with each parent's real product name: the catalog's parent title (not the
      * "Parent <ASIN>" placeholder), else its first child's title; the typed label (`label`)
      * only when the catalog does not know the ASIN.

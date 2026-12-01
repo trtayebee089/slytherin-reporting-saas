@@ -226,6 +226,14 @@ class TargetBreakdownTest extends ApiTestCase
         $this->assertEquals(1500, $r['account']['periods'][0]['actual']['sales']);
         $this->assertEquals(800, $r['account']['month']['ly']['sales']);
 
+        // A child ASIN on the list stands for its parent: only parents get blocks
+        $this->as($admin)->putJson('/api/report-parents?client=acme', ['items' => [['asin' => 'B0TESTA001'], ['asin' => 'B0TESTB001'], ['asin' => 'B0NODATA01']]])->assertOk();
+        $c = $this->breakdown($admin);
+        $this->assertSame(['B0TESTP001', 'B0NODATA01'], array_column($c['parents'], 'key'));
+        $this->assertSame(2, $c['activeParents']);
+        $this->assertEquals(1500, $c['account']['periods'][0]['actual']['sales']);
+        $this->as($admin)->putJson('/api/report-parents?client=acme', ['items' => [['asin' => 'B0TESTP001'], ['asin' => 'B0NODATA01']]])->assertOk();
+
         // The forecast editor lists the same parents
         $keys = array_column($this->as($admin)->getJson('/api/targets/forecasts?client=acme&marketplace=US&month=2026-11')->assertOk()->json('parents'), 'key');
         $this->assertEqualsCanonicalizing(['B0TESTP001', 'B0NODATA01'], $keys);

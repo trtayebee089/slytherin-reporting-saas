@@ -38,4 +38,11 @@ DirectorySlash Off
     <FilesMatch "\.html$">
         Header set Cache-Control "no-cache"
     </FilesMatch>
+    # Import templates download instead of opening as text in the browser
+    <FilesMatch "\.csv$">
+        Header set Content-Disposition "attachment"
+    </FilesMatch>
 </IfModule>
+
+# Served as text/plain by default (shown in the browser); CSV is its own type
+AddType text/csv .csv

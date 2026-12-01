@@ -72,14 +72,15 @@ class TargetBreakdownService
 
     /**
      * Parent keys narrowed to the client's active parent list (in the list's order of the input,
-     * plus listed parents with no data yet). Unchanged when there is no list.
+     * plus listed parents with no data yet). A listed child ASIN counts as its parent, so only
+     * parents get blocks. Unchanged when there is no list.
      *
      * @param  list<string>  $keys
      * @return list<string>
      */
     public function onlyActive(Client $client, array $keys): array
     {
-        $active = $this->parentList->activeAsins($client);
+        $active = $this->parentList->parentKeys($client);
         if (! $active) {
             return $keys;
         }
@@ -173,7 +174,7 @@ class TargetBreakdownService
         $forecasts = $this->forecasts($plan);
 
         // Active parent list: only these parents are shown, and the account block is their total
-        $active = $this->parentList->activeAsins($client);
+        $active = $this->parentList->parentKeys($client);
         if ($active) {
             $forecasts = array_intersect_key($forecasts, $active);
             $parentDays = array_intersect_key($parentDays, $active);

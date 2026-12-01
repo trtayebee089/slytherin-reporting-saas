@@ -171,6 +171,7 @@ const columns: DataColumn<ProductCard>[] = [
           <UButton
             v-if="canImport"
             :href="TEMPLATE"
+            external
             download="product-catalog-template.csv"
             color="neutral"
             variant="ghost"

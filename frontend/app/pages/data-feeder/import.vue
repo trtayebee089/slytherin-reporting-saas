@@ -456,6 +456,7 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
               color: 'neutral',
               variant: 'outline',
               href: PRODUCT_TEMPLATE,
+              external: true,
               download: 'product-catalog-template.csv',
             },
           ]"
