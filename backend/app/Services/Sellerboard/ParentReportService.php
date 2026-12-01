@@ -130,21 +130,28 @@ class ParentReportService
     }
 
     /**
-     * The active parent list with the best known title (list, latest Sellerboard import, catalog).
+     * The active parent list. `title` is the parent's real product name: the newest Sellerboard
+     * import, else the catalog's parent title (not the "Parent <ASIN>" placeholder), else its first
+     * child's title; the short name typed into the list (`label`) only when none is known.
      */
     public function activeParents(Client $client): array
     {
         $titles = DB::table('sellerboard_parent_metrics')->where('client_id', $client->id)
-            ->orderBy('period_start')->pluck('title', 'parent_asin')->all();
-        $catalog = DB::table('products')->where('client_id', $client->id)->pluck('title', 'asin')->all();
+            ->whereNotNull('title')->where('title', '!=', '')
+            ->orderBy('period_start')->orderBy('id')->pluck('title', 'parent_asin')->all();
+        $catalog = DB::table('products')->where('client_id', $client->id)
+            ->whereRaw("title <> CONCAT('Parent ', asin)")->pluck('title', 'asin')->all();
+        $childTitles = DB::table('products')->where('client_id', $client->id)->where('is_parent', false)
+            ->whereNotNull('parent_asin')->orderByDesc('id')->pluck('title', 'parent_asin')->all();
         $children = DB::table('products')->where('client_id', $client->id)->where('is_parent', false)
             ->whereNotNull('parent_asin')->selectRaw('parent_asin, COUNT(*) AS n')->groupBy('parent_asin')->pluck('n', 'parent_asin')->all();
 
         $out = [];
-        foreach ($this->activeAsins($client) as $asin => $title) {
+        foreach ($this->activeAsins($client) as $asin => $label) {
             $out[] = [
                 'asin' => $asin,
-                'title' => $title ?? $titles[$asin] ?? $catalog[$asin] ?? null,
+                'title' => $titles[$asin] ?? $catalog[$asin] ?? $childTitles[$asin] ?? $label,
+                'label' => $label,
                 'children' => (int) ($children[$asin] ?? 0),
             ];
         }

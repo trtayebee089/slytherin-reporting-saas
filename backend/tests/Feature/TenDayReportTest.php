@@ -137,8 +137,16 @@ class TenDayReportTest extends ApiTestCase
 
     public function test_active_parent_list_keeps_only_its_products(): void
     {
+        // The typed short name is kept as the label; the title is the parent's real product name
         $this->as($this->lead)->putJson('/api/report-parents?client=acme', ['items' => [['asin' => 'b0actvp001', 'title' => 'Active']]])
-            ->assertOk()->assertJsonPath('items.0.asin', 'B0ACTVP001')->assertJsonPath('items.0.children', 2);
+            ->assertOk()->assertJsonPath('items.0.asin', 'B0ACTVP001')->assertJsonPath('items.0.children', 2)
+            ->assertJsonPath('items.0.label', 'Active')->assertJsonPath('items.0.title', 'Parent B0ACTV');
+
+        // A placeholder parent title ("Parent <ASIN>") gives way to a child's title; unknown ASINs keep the label
+        DB::table('products')->where('asin', 'B0ACTVP001')->update(['title' => 'Parent B0ACTVP001']);
+        $this->as($this->lead)->putJson('/api/report-parents?client=acme', ['items' => [['asin' => 'B0ACTVP001', 'title' => 'Active'], ['asin' => 'B0UNKNOWN1', 'title' => 'New line']]])
+            ->assertOk()->assertJsonPath('items.0.title', 'Child A B0ACTV')->assertJsonPath('items.1.title', 'New line');
+        $this->as($this->lead)->putJson('/api/report-parents?client=acme', ['items' => [['asin' => 'B0ACTVP001']]])->assertOk();
 
         $r = $this->report();
         $this->assertSame(1, $r['activeParents']);

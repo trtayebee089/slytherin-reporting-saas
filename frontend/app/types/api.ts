@@ -344,7 +344,10 @@ export interface TenDayReport {
 
 export interface ReportParent {
   asin: string
+  /** The parent's product name (Sellerboard, catalog, first child), else the typed label */
   title: string | null
+  /** Short name typed into the list, if any */
+  label: string | null
   /** Catalog products listed under this parent */
   children: number
 }
