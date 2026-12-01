@@ -152,7 +152,7 @@ class DataFeederImportTest extends ApiTestCase
         $this->assertDatabaseCount('marketplace_daily_metrics', 3);
     }
 
-    public function test_replaying_a_committed_file_is_refused(): void
+    public function test_a_committed_report_can_be_uploaded_again(): void
     {
         $file = fn () => $this->scale([['date' => '2026-10-01', 'sales' => 100]]);
         $id = $this->upload($this->lead, $file(), ['market' => 'US'])->json('id');
@@ -161,12 +161,13 @@ class DataFeederImportTest extends ApiTestCase
         // A second confirm of the same batch is refused too
         $this->as($this->lead)->postJson("/api/data-feeder/imports/$id/confirm?client=acme", ['previewHash' => $hash])->assertStatus(409);
 
-        // Identical bytes under another name are recognised by their SHA-256
+        // The same report again is accepted (it overrides the stored days): unchanged rows are skipped
         $stored = Storage::disk('local')->path(DB::table('import_batches')->where('id', $id)->value('stored_path'));
         $copy = tempnam(sys_get_temp_dir(), 'zl').'.xlsx';
         copy($stored, $copy);
-        $this->upload($this->lead, new UploadedFile($copy, 'renamed.xlsx', null, null, true), ['market' => 'US'])
-            ->assertStatus(409)->assertJsonPath('statusCode', 409);
+        $again = $this->upload($this->lead, new UploadedFile($copy, 'renamed.xlsx', null, null, true), ['market' => 'US'])->assertCreated()->json('id');
+        $this->as($this->lead)->postJson("/api/data-feeder/imports/$again/preview?client=acme", [])
+            ->assertOk()->assertJsonPath('counts.valid', 0)->assertJsonPath('counts.identical', 1);
     }
 
     public function test_stale_previews_cannot_be_confirmed(): void

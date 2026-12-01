@@ -3,7 +3,12 @@
  * One claim: what Sellerboard reported, how the product was matched, and the case tracking the
  * team keeps (status, Seller Support case ID, amount reimbursed, comments).
  */
-import type { MoneyBackCaseStatus, MoneyBackItem, MoneyBackType } from '~/types/api'
+import type {
+  MoneyBackCaseStatus,
+  MoneyBackDisposition,
+  MoneyBackItem,
+  MoneyBackType,
+} from '~/types/api'
 
 const props = defineProps<{ type: MoneyBackType; item: MoneyBackItem | null }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -19,6 +24,7 @@ const form = reactive({
   reimbursedAmount: null as number | null,
   comments: '',
   productAsin: '',
+  disposition: 'none' as MoneyBackDisposition | 'none',
 })
 const saving = ref(false)
 const error = ref('')
@@ -35,6 +41,7 @@ watch(
       reimbursedAmount: i.reimbursedAmount,
       comments: i.comments ?? '',
       productAsin: i.product.asin ?? '',
+      disposition: i.disposition ?? 'none',
     })
     error.value = ''
     fields.value = {}
@@ -42,12 +49,20 @@ watch(
   { immediate: true },
 )
 
-const STATUS_ITEMS = CASE_STATUS_ORDER.map((s) => ({
-  value: s,
-  label: CASE_STATUS[s].label,
-  icon: CASE_STATUS[s].icon,
-}))
-const showAmount = computed(() => ['reimbursed', 'partially_reimbursed'].includes(form.caseStatus))
+const STATUS_ITEMS = computed(() =>
+  caseStatusesFor(props.type, props.item?.caseStatus).map((s) => ({
+    value: s,
+    label: CASE_STATUS[s].label,
+    icon: CASE_STATUS[s].icon,
+  })),
+)
+const DISPOSITION_ITEMS = [
+  { value: 'none', label: 'Not set' },
+  ...DISPOSITION_ORDER.map((d) => ({ value: d, label: DISPOSITION[d].label })),
+]
+const showAmount = computed(() =>
+  ['reimbursed', 'partially_reimbursed', 'quantity_reimbursed'].includes(form.caseStatus),
+)
 const claimValue = computed(() => props.item?.estimatedAmount ?? props.item?.refundedAmount ?? null)
 
 async function save() {
@@ -60,6 +75,7 @@ async function save() {
     const patch: Record<string, unknown> = {
       caseStatus: form.caseStatus,
       caseId: form.caseId || null,
+      disposition: form.disposition === 'none' ? null : form.disposition,
       reimbursedAmount: showAmount.value ? form.reimbursedAmount : null,
       comments: form.comments || null,
     }
@@ -266,7 +282,7 @@ const MATCH_LABEL = {
           <h3 class="text-xs font-semibold uppercase text-muted">Case tracking</h3>
           <UAlert v-if="error" color="error" variant="subtle" :title="error" />
           <div class="grid gap-4 sm:grid-cols-2">
-            <UFormField label="Status" :error="fields.caseStatus">
+            <UFormField label="Reimbursement status" :error="fields.caseStatus">
               <USelect
                 v-model="form.caseStatus"
                 :items="STATUS_ITEMS"
@@ -281,6 +297,15 @@ const MATCH_LABEL = {
                 maxlength="60"
                 class="w-full"
                 placeholder="e.g. 21455012345"
+                :disabled="!canEdit"
+              />
+            </UFormField>
+            <UFormField label="Status (disposition)" :error="fields.disposition">
+              <USelect
+                v-model="form.disposition"
+                :items="DISPOSITION_ITEMS"
+                value-key="value"
+                class="w-full"
                 :disabled="!canEdit"
               />
             </UFormField>

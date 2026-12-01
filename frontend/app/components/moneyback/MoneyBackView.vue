@@ -5,7 +5,13 @@
  */
 import type { EChartsOption } from 'echarts'
 import { refDebounced } from '@vueuse/core'
-import type { MoneyBackCaseStatus, MoneyBackItem, MoneyBackType, MoneyBackView } from '~/types/api'
+import type {
+  MoneyBackCaseStatus,
+  MoneyBackDisposition,
+  MoneyBackItem,
+  MoneyBackType,
+  MoneyBackView,
+} from '~/types/api'
 
 const props = defineProps<{ type: MoneyBackType }>()
 
@@ -27,16 +33,19 @@ const {
 /* ── Claim list filters ── */
 const view = ref<MoneyBackView>('open')
 const caseStatus = ref<MoneyBackCaseStatus | 'any'>('any')
+const disposition = ref<MoneyBackDisposition | 'none' | 'any'>('any')
 const unmatched = ref(false)
 const asin = ref<string | null>(null)
 const searchInput = ref('')
 const search = refDebounced(searchInput, 300)
-const sort = ref('value')
+// Default = the sheet's layout: by order ID (L&D: ASIN), rows of one case kept together
+const sort = ref('order')
 const page = ref(1)
 watch(
   [
     view,
     caseStatus,
+    disposition,
     unmatched,
     asin,
     search,
@@ -55,6 +64,7 @@ const {
 } = useMoneyBackItems(props.type, () => ({
   view: view.value,
   caseStatus: caseStatus.value === 'any' ? '' : caseStatus.value,
+  disposition: disposition.value === 'any' ? '' : disposition.value,
   unmatched: unmatched.value,
   asin: asin.value,
   search: search.value,
@@ -72,27 +82,46 @@ const VIEWS = computed(() => [
   { value: 'lapsed', label: 'Dropped from report', icon: 'i-lucide-clock-alert' },
   { value: 'all', label: 'All', icon: 'i-lucide-list' },
 ])
-const STATUS_FILTER = [
-  { value: 'any', label: 'Any case status' },
-  ...CASE_STATUS_ORDER.map((s) => ({ value: s, label: CASE_STATUS[s].label })),
+const statusItems = (keep?: MoneyBackCaseStatus | null) =>
+  caseStatusesFor(props.type, keep).map((s) => ({
+    value: s,
+    label: CASE_STATUS[s].label,
+    icon: CASE_STATUS[s].icon,
+  }))
+const STATUS_FILTER = computed(() => [
+  { value: 'any', label: 'Any reimbursement status' },
+  ...statusItems(),
+])
+const DISPOSITION_ITEMS = DISPOSITION_ORDER.map((d) => ({ value: d, label: DISPOSITION[d].label }))
+const DISPOSITION_FILTER = [
+  { value: 'any', label: 'Any status' },
+  { value: 'none', label: 'No status yet' },
+  ...DISPOSITION_ITEMS,
 ]
-const SORTS = [
+const SORTS = computed(() => [
+  {
+    value: 'order',
+    label: isReturns.value ? 'Order ID (grouped by case)' : 'ASIN (grouped by case)',
+  },
+  { value: 'order_date', label: isReturns.value ? 'Order date' : 'Last event date' },
   { value: 'value', label: 'Highest amount' },
-  { value: 'date', label: 'Newest first' },
-  { value: 'oldest', label: 'Oldest first' },
+  { value: 'date', label: isReturns.value ? 'Newest refund first' : 'Newest first' },
+  { value: 'oldest', label: isReturns.value ? 'Oldest refund first' : 'Oldest first' },
   { value: 'updated', label: 'Recently updated' },
-]
+])
 
 function show(
   v: MoneyBackView,
   opts: {
     status?: MoneyBackCaseStatus
+    disposition?: MoneyBackDisposition
     product?: string | null
     unmatchedOnly?: boolean
   } = {},
 ) {
   view.value = v
   caseStatus.value = opts.status ?? 'any'
+  disposition.value = opts.disposition ?? 'any'
   asin.value = opts.product ?? null
   unmatched.value = opts.unmatchedOnly ?? false
   nextTick(() =>
@@ -146,16 +175,14 @@ const bulkSaving = ref(false)
 const bulkError = ref('')
 const bulk = reactive({
   caseStatus: 'case_opened' as MoneyBackCaseStatus,
+  disposition: 'keep' as MoneyBackDisposition | 'keep',
   caseId: '',
   comments: '',
 })
-const BULK_STATUS_ITEMS = CASE_STATUS_ORDER.map((s) => ({
-  value: s,
-  label: CASE_STATUS[s].label,
-  icon: CASE_STATUS[s].icon,
-}))
+const BULK_STATUS_ITEMS = computed(() => statusItems())
+const BULK_DISPOSITION_ITEMS = [{ value: 'keep', label: 'Keep as is' }, ...DISPOSITION_ITEMS]
 function openBulk(status: MoneyBackCaseStatus) {
-  Object.assign(bulk, { caseStatus: status, caseId: '', comments: '' })
+  Object.assign(bulk, { caseStatus: status, disposition: 'keep', caseId: '', comments: '' })
   bulkError.value = ''
   bulkOpen.value = true
 }
@@ -168,6 +195,7 @@ async function applyBulk() {
       ids: [...selected.value],
       caseStatus: bulk.caseStatus,
       caseId: bulk.caseId.trim() || null,
+      disposition: bulk.disposition === 'keep' ? null : bulk.disposition,
       comments: bulk.comments.trim() || null,
     })
     toast.add({
@@ -183,6 +211,104 @@ async function applyBulk() {
   } finally {
     bulkSaving.value = false
   }
+}
+
+/* ── Inline edits, like the sheet's dropdowns: saved straight away ── */
+const saving = ref<Set<number>>(new Set())
+async function inlineSave(
+  i: MoneyBackItem,
+  patch: { caseStatus?: MoneyBackCaseStatus; disposition?: MoneyBackDisposition | null },
+) {
+  const before = { caseStatus: i.caseStatus, disposition: i.disposition }
+  Object.assign(i, patch)
+  saving.value = new Set(saving.value).add(i.id)
+  try {
+    Object.assign(i, await actions.updateItem(i.id, patch))
+    refreshSummary()
+  } catch (e) {
+    Object.assign(i, before)
+    toast.add({ title: apiError(e).message, color: 'error', icon: 'i-lucide-triangle-alert' })
+  } finally {
+    const s = new Set(saving.value)
+    s.delete(i.id)
+    saving.value = s
+  }
+}
+
+/* ── Case groups: rows sharing a case ID get one merged Case ID cell, like the sheet ── */
+const rows = computed(() => {
+  const items = list.value?.items ?? []
+  return items.map((i, idx) => {
+    const prev = items[idx - 1]
+    const continues = !!i.caseId && prev?.caseId === i.caseId
+    let span = 1
+    if (i.caseId && !continues) {
+      while (items[idx + span]?.caseId === i.caseId) span++
+    }
+    return {
+      item: i,
+      // 0 = covered by the merged cell of an earlier row
+      caseSpan: continues ? 0 : span,
+      groupStart: idx > 0 && !continues && (!!i.caseId || !!prev?.caseId),
+    }
+  })
+})
+
+/* ── Status totals: the header row of the team's sheet ── */
+const statusTotals = computed(() => {
+  const s = summary.value
+  if (!s) return []
+  const disp = DISPOSITION_ORDER.map((d) => {
+    const r = s.dispositions.find((x) => x.disposition === d)
+    return {
+      key: `d-${d}`,
+      label: DISPOSITION[d].label,
+      value: r?.units ?? 0,
+      hint: `units · ${plural(r?.count ?? 0, 'claim')}`,
+      color: DISPOSITION[d].color,
+      action: () => show('all', { disposition: d }),
+    }
+  })
+  const featured: MoneyBackCaseStatus[] = isReturns.value
+    ? [
+        'reimbursed',
+        'quantity_reimbursed',
+        'wait_60_days',
+        'returnless_resolution',
+        'partial_refund',
+        'inventory_found',
+      ]
+    : ['reimbursed', 'quantity_reimbursed', 'inventory_found', 'denied']
+  const stat = featured.map((st) => {
+    const r = s.pipeline.find((x) => x.status === st)
+    return {
+      key: `s-${st}`,
+      label: CASE_STATUS[st].label,
+      value: r?.count ?? 0,
+      hint: usd(r?.value ?? 0),
+      color: CASE_STATUS[st].color,
+      action: () => show('all', { status: st }),
+    }
+  })
+  return [
+    {
+      key: 'total',
+      label: isReturns.value ? 'Units to return' : 'Units lost / damaged',
+      value: s.totalUnits,
+      hint: 'Total',
+      color: 'neutral' as const,
+      action: () => show('all'),
+    },
+    ...disp,
+    ...stat,
+  ]
+})
+const TEXT: Record<string, string> = {
+  success: 'text-success',
+  warning: 'text-warning',
+  error: 'text-error',
+  info: 'text-info',
+  neutral: 'text-highlighted',
 }
 
 /* ── Cards ── */
@@ -229,8 +355,8 @@ const cards = computed(() => {
       sub: plural(s.inCase.count, 'case'),
       icon: 'i-lucide-send',
       tone: 'info',
-      action: () => show('all', { status: 'case_opened' }),
-      help: 'Filed with Seller Support, waiting for Amazon',
+      action: () => show('open', { status: 'case_opened' }),
+      help: 'Case open or "Wait for 60 days": filed with Seller Support, waiting for Amazon',
     },
     {
       key: 'recovered',
@@ -339,8 +465,16 @@ const MATCH_ICON = {
   none: { icon: 'i-lucide-unlink', color: 'text-warning', label: 'Not in catalog' },
 } as const
 
-const reportChip = (s: string | null) =>
-  !s ? 'neutral' : s.startsWith('Missing') ? 'warning' : s === 'Waiting' ? 'neutral' : 'info'
+const reportLabel = (i: MoneyBackItem) =>
+  !i.inLatestReport
+    ? 'Not in latest report'
+    : i.reportStatus?.startsWith('Missing')
+      ? 'Refund possible'
+      : (i.reportStatus ?? '')
+const setStatus = (i: MoneyBackItem, v: MoneyBackCaseStatus) =>
+  v && v !== i.caseStatus && inlineSave(i, { caseStatus: v })
+const setDisposition = (i: MoneyBackItem, v: MoneyBackDisposition) =>
+  v && v !== i.disposition && inlineSave(i, { disposition: v })
 </script>
 
 <template>
@@ -403,6 +537,32 @@ const reportChip = (s: string | null) =>
           </div>
           <p class="text-2xl font-semibold tracking-tight text-highlighted num">{{ c.value }}</p>
           <p class="text-xs text-muted">{{ c.sub }}</p>
+        </button>
+      </div>
+
+      <!-- Status totals (the sheet's header row) -->
+      <div
+        v-if="summary"
+        class="card grid grid-cols-2 divide-default overflow-hidden sm:grid-cols-3 lg:grid-cols-6 [&>*]:border-default"
+        role="list"
+        aria-label="Status totals"
+      >
+        <button
+          v-for="t in statusTotals"
+          :key="t.key"
+          type="button"
+          role="listitem"
+          class="flex flex-col gap-0.5 border-b border-e px-3 py-2.5 text-left transition hover:bg-elevated/60"
+          :title="`${t.label}: ${t.hint}`"
+          @click="t.action()"
+        >
+          <span class="truncate text-[11px] font-medium uppercase tracking-wide text-muted">{{
+            t.label
+          }}</span>
+          <span class="text-lg font-semibold num" :class="TEXT[t.color]">{{
+            formatNumber(t.value)
+          }}</span>
+          <span class="truncate text-[11px] text-dimmed num">{{ t.hint }}</span>
         </button>
       </div>
 
@@ -556,15 +716,23 @@ const reportChip = (s: string | null) =>
             :items="STATUS_FILTER"
             value-key="value"
             size="sm"
-            class="w-48"
-            aria-label="Case status"
+            class="w-56"
+            aria-label="Reimbursement status"
+          />
+          <USelect
+            v-model="disposition"
+            :items="DISPOSITION_FILTER"
+            value-key="value"
+            size="sm"
+            class="w-40"
+            aria-label="Status (disposition)"
           />
           <USelect
             v-model="sort"
             :items="SORTS"
             value-key="value"
             size="sm"
-            class="w-44"
+            class="w-60"
             aria-label="Sort"
           />
           <USwitch v-model="unmatched" size="sm" label="Unmatched only" />
@@ -639,32 +807,40 @@ const reportChip = (s: string | null) =>
                       @update:model-value="toggleAll()"
                     />
                   </th>
-                  <th class="min-w-72 px-4 py-2 font-medium">Product</th>
+                  <th v-if="isReturns" class="px-3 py-2 font-medium">Order ID</th>
+                  <th class="min-w-60 px-3 py-2 font-medium">Product</th>
+                  <th class="px-3 py-2 font-medium">Case ID</th>
                   <template v-if="isReturns">
-                    <th class="px-3 py-2 font-medium">Order</th>
-                    <th class="px-3 py-2 font-medium">Refunded</th>
-                    <th class="px-3 py-2 text-right font-medium">Units</th>
-                    <th class="px-3 py-2 text-right font-medium">Refund</th>
+                    <th class="px-3 py-2 text-right font-medium" title="Units to return / received">
+                      Units
+                    </th>
+                    <th class="px-3 py-2 text-right font-medium">Refunded</th>
+                    <th class="px-3 py-2 text-right font-medium" title="Days since claim">Days</th>
+                    <th class="px-3 py-2 text-right font-medium">Reimb. cash</th>
                   </template>
                   <template v-else>
-                    <th class="px-3 py-2 text-right font-medium">Lost</th>
-                    <th class="px-3 py-2 text-right font-medium">Dmg</th>
-                    <th class="px-3 py-2 text-right font-medium">Found</th>
-                    <th class="px-3 py-2 text-right font-medium">Reimb.</th>
+                    <th
+                      class="px-3 py-2 text-right font-medium"
+                      title="Lost / Damaged / Found / Reimbursed"
+                    >
+                      L / D / F / R
+                    </th>
                     <th class="px-3 py-2 text-right font-medium">Missing</th>
                     <th class="px-3 py-2 font-medium">Last event</th>
                   </template>
                   <th class="px-3 py-2 text-right font-medium">Estimated</th>
-                  <th class="px-3 py-2 font-medium">Report</th>
-                  <th class="px-3 py-2 font-medium">Case</th>
+                  <th class="min-w-48 px-3 py-2 font-medium">Reimbursement status</th>
+                  <th class="min-w-36 px-3 py-2 font-medium">Status</th>
+                  <th class="min-w-48 px-3 py-2 font-medium">Comments</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-default">
+              <tbody>
                 <tr
-                  v-for="i in list?.items ?? []"
+                  v-for="{ item: i, caseSpan, groupStart } in rows"
                   :key="i.id"
-                  class="cursor-pointer align-top hover:bg-elevated/40"
+                  class="cursor-pointer border-t align-top hover:bg-elevated/40"
                   :class="[
+                    groupStart ? 'border-t-2 border-dashed border-accented' : 'border-default',
                     i.inLatestReport ? '' : 'opacity-70',
                     selected.has(i.id) ? 'bg-primary/5' : '',
                   ]"
@@ -672,15 +848,23 @@ const reportChip = (s: string | null) =>
                   @click="openItem(i)"
                   @keydown.enter="openItem(i)"
                 >
-                  <td v-if="canImport" class="ps-4 py-2.5" @click.stop>
+                  <td v-if="canImport" class="ps-4 py-2" @click.stop>
                     <UCheckbox
                       :model-value="selected.has(i.id)"
                       :aria-label="`Select claim ${i.orderId ?? i.product.asin ?? i.id}`"
                       @update:model-value="toggle(i.id)"
                     />
                   </td>
-                  <td class="px-4 py-2.5">
-                    <div class="flex gap-2.5">
+                  <td v-if="isReturns" class="whitespace-nowrap px-3 py-2">
+                    <p class="font-medium text-highlighted num">{{ i.orderId }}</p>
+                    <p class="text-xs text-muted num">
+                      <MarketplaceFlag v-if="i.marketplace" :code="i.marketplace" />
+                      ordered {{ i.orderDate ? formatDate(i.orderDate, 'DD MMM YY') : '—' }} ·
+                      refund {{ i.refundDate ? formatDate(i.refundDate, 'DD MMM YY') : '—' }}
+                    </p>
+                  </td>
+                  <td class="px-3 py-2">
+                    <div class="flex gap-2">
                       <ProductImage
                         :src="i.product.image"
                         category="other"
@@ -688,97 +872,136 @@ const reportChip = (s: string | null) =>
                         size="xs"
                       />
                       <div class="min-w-0">
-                        <p class="line-clamp-1 text-highlighted" :title="i.product.name">
-                          {{ i.product.catalogTitle ?? i.product.name }}
-                        </p>
-                        <p class="flex items-center gap-1 text-xs text-muted num">
+                        <p class="flex items-center gap-1 text-xs font-medium text-highlighted num">
                           <UIcon
                             :name="MATCH_ICON[i.product.match].icon"
-                            class="size-3.5"
+                            class="size-3.5 shrink-0"
                             :class="MATCH_ICON[i.product.match].color"
                             :title="MATCH_ICON[i.product.match].label"
                           />
-                          {{ i.product.asin ?? '—'
-                          }}<template v-if="i.product.sku"> · {{ i.product.sku }}</template>
+                          {{ i.product.asin ?? '—' }}
+                          <span v-if="i.product.sku" class="font-normal text-muted"
+                            >· {{ i.product.sku }}</span
+                          >
+                        </p>
+                        <p class="line-clamp-1 max-w-72 text-xs text-muted" :title="i.product.name">
+                          {{ i.product.catalogTitle ?? i.product.name }}
                         </p>
                       </div>
                     </div>
                   </td>
+                  <td
+                    v-if="caseSpan"
+                    :rowspan="caseSpan"
+                    class="whitespace-nowrap border-x border-default px-3 py-2 align-middle"
+                    :class="i.caseId ? 'bg-elevated/30' : ''"
+                  >
+                    <template v-if="i.caseId">
+                      <p class="font-medium text-primary num">{{ i.caseId }}</p>
+                      <p v-if="caseSpan > 1" class="text-xs text-muted">
+                        {{ plural(caseSpan, isReturns ? 'order' : 'claim') }}
+                      </p>
+                    </template>
+                    <span v-else class="text-dimmed">—</span>
+                  </td>
                   <template v-if="isReturns">
-                    <td class="whitespace-nowrap px-3 py-2.5">
-                      <p class="num">{{ i.orderId }}</p>
-                      <p class="text-xs text-muted">
-                        <MarketplaceFlag v-if="i.marketplace" :code="i.marketplace" /> ordered
-                        {{ i.orderDate ? formatDate(i.orderDate, 'MMM D') : '—' }}
-                      </p>
+                    <td class="px-3 py-2 text-right num">
+                      {{ i.unitsToReturn ?? '—' }}
+                      <p class="text-xs text-dimmed">{{ i.unitsReceived ?? 0 }} back</p>
                     </td>
-                    <td class="whitespace-nowrap px-3 py-2.5">
-                      <p class="num">
-                        {{ i.refundDate ? formatDate(i.refundDate, 'MMM D, YYYY') : '—' }}
-                      </p>
-                      <p
-                        class="text-xs num"
-                        :class="(i.daysSinceClaim ?? 0) >= 90 ? 'text-error' : 'text-muted'"
-                      >
-                        {{ i.daysSinceClaim ?? '—' }} days
-                      </p>
+                    <td class="px-3 py-2 text-right num">{{ usd(i.refundedAmount, 2) }}</td>
+                    <td
+                      class="px-3 py-2 text-right num"
+                      :class="(i.daysSinceClaim ?? 0) >= 90 ? 'text-error' : ''"
+                    >
+                      {{ i.daysSinceClaim ?? '—' }}
                     </td>
-                    <td class="px-3 py-2.5 text-right num">
-                      {{ i.unitsReceived ?? 0 }}/{{ i.unitsToReturn ?? '—' }}
-                      <p class="text-xs text-dimmed">back</p>
+                    <td class="px-3 py-2 text-right num">
+                      {{ i.reimbursedCash ? usd(i.reimbursedCash, 2) : '—' }}
                     </td>
-                    <td class="px-3 py-2.5 text-right num">{{ usd(i.refundedAmount, 2) }}</td>
                   </template>
                   <template v-else>
-                    <td class="px-3 py-2.5 text-right num">{{ i.units?.lost || '—' }}</td>
-                    <td class="px-3 py-2.5 text-right num">{{ i.units?.damaged || '—' }}</td>
-                    <td class="px-3 py-2.5 text-right num">{{ i.units?.found || '—' }}</td>
-                    <td class="px-3 py-2.5 text-right num">{{ i.units?.reimbursed || '—' }}</td>
-                    <td class="px-3 py-2.5 text-right font-medium num">
+                    <td class="whitespace-nowrap px-3 py-2 text-right num">
+                      {{ i.units?.lost ?? 0 }} / {{ i.units?.damaged ?? 0 }} /
+                      {{ i.units?.found ?? 0 }} / {{ i.units?.reimbursed ?? 0 }}
+                    </td>
+                    <td class="px-3 py-2 text-right font-medium num">
                       {{ i.units?.missing ?? '—' }}
                     </td>
-                    <td class="whitespace-nowrap px-3 py-2.5 num">
-                      {{ i.lastEventDate ? formatDate(i.lastEventDate, 'MMM D') : '—' }}
-                      <p class="text-xs text-dimmed">{{ plural(i.events.length, 'event') }}</p>
+                    <td class="whitespace-nowrap px-3 py-2 num">
+                      {{ i.lastEventDate ? formatDate(i.lastEventDate, 'DD MMM YY') : '—' }}
+                      <p class="text-xs text-dimmed">
+                        {{ plural(i.events.length, 'transaction') }}
+                      </p>
                     </td>
                   </template>
-                  <td class="px-3 py-2.5 text-right font-medium num">
-                    {{ i.estimatedAmount === null ? '—' : usd(i.estimatedAmount, 2) }}
-                  </td>
-                  <td class="px-3 py-2.5">
-                    <UBadge
-                      size="sm"
-                      variant="subtle"
-                      :color="reportChip(i.reportStatus)"
-                      :label="
-                        i.reportStatus?.startsWith('Missing')
-                          ? 'Refund possible'
-                          : (i.reportStatus ?? '—')
-                      "
-                    />
-                    <p v-if="!i.inLatestReport" class="mt-1 text-xs text-warning">
-                      Not in latest report
+                  <td class="px-3 py-2 text-right num">
+                    <span class="font-medium">{{
+                      i.estimatedAmount === null ? '—' : usd(i.estimatedAmount, 2)
+                    }}</span>
+                    <p class="text-xs" :class="i.inLatestReport ? 'text-dimmed' : 'text-warning'">
+                      {{ reportLabel(i) }}
                     </p>
                   </td>
-                  <td class="px-3 py-2.5">
+                  <td class="px-3 py-2" @click.stop>
+                    <USelect
+                      v-if="canImport"
+                      :model-value="i.caseStatus"
+                      :items="statusItems(i.caseStatus)"
+                      value-key="value"
+                      size="xs"
+                      variant="soft"
+                      :color="CASE_STATUS[i.caseStatus].color"
+                      :icon="CASE_STATUS[i.caseStatus].icon"
+                      :loading="saving.has(i.id)"
+                      class="w-48"
+                      :aria-label="`Reimbursement status of ${i.orderId ?? i.product.asin}`"
+                      @update:model-value="(v) => setStatus(i, v as MoneyBackCaseStatus)"
+                    />
                     <UBadge
+                      v-else
                       size="sm"
                       variant="subtle"
                       :color="CASE_STATUS[i.caseStatus].color"
                       :icon="CASE_STATUS[i.caseStatus].icon"
                       :label="CASE_STATUS[i.caseStatus].label"
                     />
-                    <p v-if="i.caseId" class="mt-1 text-xs text-muted num">#{{ i.caseId }}</p>
-                    <p v-if="i.reimbursedAmount !== null" class="text-xs text-success num">
+                    <p v-if="i.reimbursedAmount !== null" class="mt-1 text-xs text-success num">
                       {{ usd(i.reimbursedAmount, 2) }} back
                     </p>
+                  </td>
+                  <td class="px-3 py-2" @click.stop>
+                    <USelect
+                      v-if="canImport"
+                      :model-value="i.disposition ?? undefined"
+                      :items="DISPOSITION_ITEMS"
+                      value-key="value"
+                      placeholder="Set status"
+                      size="xs"
+                      variant="soft"
+                      :color="i.disposition ? DISPOSITION[i.disposition].color : 'neutral'"
+                      class="w-36"
+                      :aria-label="`Status of ${i.orderId ?? i.product.asin}`"
+                      @update:model-value="(v) => setDisposition(i, v as MoneyBackDisposition)"
+                    />
+                    <UBadge
+                      v-else-if="i.disposition"
+                      size="sm"
+                      variant="subtle"
+                      :color="DISPOSITION[i.disposition].color"
+                      :label="DISPOSITION[i.disposition].label"
+                    />
+                    <span v-else class="text-dimmed">—</span>
+                  </td>
+                  <td class="px-3 py-2">
                     <p
                       v-if="i.comments"
-                      class="mt-0.5 max-w-48 truncate text-xs text-dimmed"
+                      class="line-clamp-2 max-w-64 text-xs text-muted"
                       :title="i.comments"
                     >
-                      <UIcon name="i-lucide-message-square" class="size-3" /> {{ i.comments }}
+                      {{ i.comments }}
                     </p>
+                    <span v-else class="text-xs text-dimmed">—</span>
                   </td>
                 </tr>
               </tbody>
@@ -803,10 +1026,18 @@ const reportChip = (s: string | null) =>
       <template #body>
         <form id="mb-bulk" class="flex flex-col gap-4" @submit.prevent="applyBulk">
           <UAlert v-if="bulkError" color="error" variant="subtle" :title="bulkError" />
-          <UFormField label="Case status">
+          <UFormField label="Reimbursement status">
             <USelect
               v-model="bulk.caseStatus"
               :items="BULK_STATUS_ITEMS"
+              value-key="value"
+              class="w-full"
+            />
+          </UFormField>
+          <UFormField label="Status (disposition)">
+            <USelect
+              v-model="bulk.disposition"
+              :items="BULK_DISPOSITION_ITEMS"
               value-key="value"
               class="w-full"
             />

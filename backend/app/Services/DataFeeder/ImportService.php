@@ -14,6 +14,7 @@ use App\Support\Import\UploadInspector;
 use App\Support\Import\ValueParser;
 use App\Support\Reporting\ShopifyReport;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -45,7 +46,8 @@ class ImportService
         $format = UploadInspector::inspect($file);
         $hash = hash_file('sha256', $file->getRealPath());
 
-        $replay = ImportBatch::query()
+        // Tool exports may be uploaded again: the new import overrides the stored days
+        $replay = in_array($type, self::REPLACING_TYPES, true) ? null : ImportBatch::query()
             ->where('client_id', $client->id)->where('import_type', $type)
             ->where('file_hash', $hash)->where('status', 'committed')->first();
         if ($replay) {
@@ -293,10 +295,12 @@ class ImportService
                 'rows_identical' => $counts['identical'] ?? 0,
                 'rows_conflict' => $counts['conflict'] ?? 0,
                 'rows_imported' => 0,
+                'rows_removed' => 0,
                 'error_summary' => $result['summary'],
                 'previewed_at' => now(),
                 'preview_hash' => $this->previewHash($batch),
             ])->save();
+            $batch->forceFill(['rows_removed' => count($this->staleReportRows($batch))])->save();
         });
         $this->audit->log($batch->client_id, $user, 'import.previewed', 'import_batch', $batch->id, null, $this->counts($batch), ['mappingVersion' => $batch->mapping_version]);
 
@@ -358,6 +362,7 @@ class ImportService
                 break;
             case 'product_daily_metrics':
             case 'product_order_lines':
+            case 'product_period_report':
                 if (! $batch->market || ! isset($markets[$batch->market])) {
                     $errors['market'] = 'Choose the marketplace this file covers.';
                 } elseif (! in_array($batch->market, $batch->client->marketplaceCodes(), true)) {
@@ -412,10 +417,65 @@ class ImportService
         $adSets = [];
         $skipped = 0;
         $amountColumns = array_values(array_intersect_key($batch->mapping ?? [], array_flip(config("data_feeder.types.{$batch->import_type}.skip_rows_without", []))));
+        // Products report: the stacked blocks, each ASIN's SKU rows summed
+        $isReport = $batch->import_type === 'product_period_report';
+        $blocks = [];
+        $range = null;
+        $m = $batch->mapping ?? [];
+        /** Open parent group: [ASIN, units and sales its SKU rows below still have to add up to] */
+        $group = null;
+        $parentRows = 0;
+        $catalogParents = $isReport
+            ? array_flip(Product::query()->where('client_id', $batch->client_id)->where('is_parent', true)->pluck('asin')->all())
+            : [];
 
         foreach ($this->reader($batch)->rows($batch->sheet_name, $limits['max_columns']) as $n => $cells) {
             if ($n <= $batch->header_row) {
                 continue;
+            }
+            if ($isReport && isset($m['start_date'], $m['end_date'], $m['asin'])) {
+                $from = $cells[$m['start_date']] ?? null;
+                $to = $cells[$m['end_date']] ?? null;
+                if (! ValueParser::isEmpty($from) && ! ValueParser::isEmpty($to)) {
+                    if ($range !== [$from, $to]) {
+                        $group = null;
+                    }
+                    $range = [$from, $to];
+                }
+                $data = array_diff_key($m, array_flip(['start_date', 'end_date']));
+                if (! array_filter($data, fn ($i) => ! ValueParser::isEmpty($cells[$i] ?? null))) {
+                    // Only the range's dates, nothing else: a spacer row between blocks
+                    $skipped++;
+
+                    continue;
+                }
+                // A block's own header row ("16-Mar-25, 31-Mar-25, Product, ASIN, …") only opens the block
+                if (ValueParser::headerKey(SheetReader::display($cells[$m['asin']] ?? null)) === ValueParser::headerKey('ASIN')) {
+                    $skipped++;
+
+                    continue;
+                }
+                // An extra SKU line may come without dates: it belongs to the block above
+                if ($range && ValueParser::isEmpty($from) && ValueParser::isEmpty($to) && ! ValueParser::isEmpty($cells[$m['asin']] ?? null)) {
+                    [$cells[$m['start_date']], $cells[$m['end_date']]] = $range;
+                }
+                // A parent's total row (no SKU, or a parent ASIN in the catalog); its SKU rows follow.
+                // Importing it too would count those sales twice, so it only names the parent of the rows below.
+                $asinCell = strtoupper(trim((string) SheetReader::display($cells[$m['asin']] ?? null)));
+                if ($asinCell !== '' && (isset($catalogParents[$asinCell]) || (isset($m['sku']) && ValueParser::isEmpty($cells[$m['sku']] ?? null)))) {
+                    try {
+                        $group = [
+                            ValueParser::asin($cells[$m['asin']]),
+                            isset($m['units']) && ! ValueParser::isEmpty($cells[$m['units']] ?? null) ? ValueParser::integer($cells[$m['units']]) : 0,
+                            isset($m['sales']) && ! ValueParser::isEmpty($cells[$m['sales']] ?? null) ? ValueParser::money($cells[$m['sales']]) : '0',
+                        ];
+                    } catch (InvalidArgumentException) {
+                        $group = null;
+                    }
+                    $parentRows++;
+
+                    continue;
+                }
             }
             $unfilled = $amountColumns && ! array_filter($amountColumns, fn ($i) => ! ValueParser::isEmpty($cells[$i] ?? null));
             if ($unfilled || $this->isBlank($cells) || $this->isHeaderRepeat($cells, $columns)) {
@@ -462,6 +522,43 @@ class ImportService
                 } catch (InvalidArgumentException $e) {
                     $errors[] = $e->getMessage();
                 }
+            }
+            if (! $errors && $isReport) {
+                if ($group) {
+                    // Rows under a parent total are its children until they add up to it
+                    $record['parent_asin'] = $group[0] === $record['asin'] ? null : $group[0];
+                    $group[1] -= $record['units'];
+                    $group[2] = bcsub((string) $group[2], (string) $record['sales'], 2);
+                    if ($group[1] <= 0 && bccomp($group[2], '0.01', 2) < 0) {
+                        $group = null;
+                    }
+                }
+                // Collected per block and ASIN; the day rows are written once the whole file is read
+                $b = $record['period_start'].'|'.$record['period_end'];
+                $blocks[$b] ??= ['start' => $record['period_start'], 'end' => $record['period_end'], 'days' => $record['days'], 'order' => count($blocks), 'asins' => []];
+                $entry = &$blocks[$b]['asins'][$record['asin']];
+                $line = $record['sku'] ?? '~'.$n;
+                if ($entry !== null && isset($entry['skus'][$line])) {
+                    // The same SKU twice in one range (a block pasted twice): counted once
+                    $rows[] = ['row' => $n, 'status' => 'replaced', 'key' => null, 'values' => $record, 'source' => $source, 'errors' => [],
+                        'warnings' => ["Same SKU and range as row {$entry['skus'][$line]}; counted once"]];
+                } elseif ($entry === null) {
+                    $entry = ['record' => $record, 'row' => $n, 'source' => $source, 'warnings' => $warnings, 'lines' => 1, 'skus' => [$line => $n]];
+                } else {
+                    $entry['skus'][$line] = $n;
+                    foreach (self::PERIOD_REPORT_COLUMNS as $f) {
+                        $entry['record'][$f] = is_int($record[$f])
+                            ? $entry['record'][$f] + $record[$f]
+                            : bcadd((string) $entry['record'][$f], (string) $record[$f], 2);
+                    }
+                    $entry['record']['sku'] ??= $record['sku'];
+                    $entry['record']['title'] ??= $record['title'];
+                    $entry['record']['parent_asin'] ??= $record['parent_asin'];
+                    $entry['lines']++;
+                }
+                unset($entry);
+
+                continue;
             }
 
             $status = $errors ? 'invalid' : 'valid';
@@ -529,6 +626,10 @@ class ImportService
             $rows[] = ['row' => $n, 'status' => $status, 'key' => $key, 'values' => $record, 'source' => $source, 'errors' => $errors, 'warnings' => $warnings];
         }
 
+        if ($isReport) {
+            array_push($rows, ...$this->reportDayRows($batch, $blocks));
+        }
+
         if (! $rows) {
             return ['rows' => [], 'summary' => 'No data rows found below the header row.'];
         }
@@ -544,6 +645,9 @@ class ImportService
         if ($skipped) {
             $summary = trim(($summary ? "$summary. " : '')."$skipped blank, unfilled or repeated header rows skipped.");
         }
+        if ($parentRows) {
+            $summary = trim(($summary ? "$summary " : '')."$parentRows parent total rows skipped (their SKU rows are imported, so nothing is counted twice).");
+        }
 
         return ['rows' => $rows, 'summary' => $summary];
     }
@@ -555,20 +659,57 @@ class ImportService
      */
     private function replaces(ImportBatch $batch): bool
     {
-        return in_array($batch->import_type, ['marketplace_daily_metrics', 'product_daily_metrics', 'product_order_lines', 'marketplace_period_metrics', 'shopify_daily_metrics', 'shopify_period_costs'], true);
+        return in_array($batch->import_type, self::REPLACING_TYPES, true);
     }
+
+    /**
+     * Products report override: ids of the rows earlier imports of the same report (same source and
+     * marketplace) stored for the dates this file covers, for ASIN-days the file no longer has, e.g.
+     * a parent's total row an older version stored as a product. Other sources are never touched.
+     *
+     * @return list<int>
+     */
+    private function staleReportRows(ImportBatch $batch, bool $lock = false): array
+    {
+        if ($batch->import_type !== 'product_period_report' || ! $batch->market) {
+            return [];
+        }
+        $keep = [];
+        $dates = [];
+        foreach (ImportRow::query()->where('import_batch_id', $batch->id)->whereIn('status', ['valid', 'identical', 'imported', 'conflict'])
+            ->whereNotNull('natural_key')->pluck('natural_key') as $key) {
+            $keep[$key] = true;
+            $dates[substr($key, strrpos($key, '|') + 1)] = true;
+        }
+        $ids = [];
+        foreach (array_chunk(array_keys($dates), 200) as $chunk) {
+            $q = DB::table('daily_product_metrics as m')->join('products as p', 'p.id', '=', 'm.product_id')
+                ->where('m.client_id', $batch->client_id)->where('m.marketplace', $batch->market)->where('m.source', $batch->source)
+                ->whereIn('m.date', $chunk)->select('m.id', 'p.asin', 'm.date');
+            foreach (($lock ? $q->lockForUpdate() : $q)->get() as $r) {
+                if (! isset($keep[$batch->market.'|'.$r->asin.'|'.substr((string) $r->date, 0, 10)])) {
+                    $ids[] = (int) $r->id;
+                }
+            }
+        }
+
+        return $ids;
+    }
+
+    /** Tool exports: a newer import of the same days replaces the stored values (re-uploads allowed) */
+    private const REPLACING_TYPES = ['marketplace_daily_metrics', 'product_daily_metrics', 'product_order_lines', 'product_period_report', 'marketplace_period_metrics', 'shopify_daily_metrics', 'shopify_period_costs'];
 
     /** Imports stored as per-ASIN daily facts (daily_product_metrics) */
     private static function isProductFacts(ImportBatch $batch): bool
     {
-        return in_array($batch->import_type, ['product_daily_metrics', 'product_order_lines'], true);
+        return in_array($batch->import_type, ['product_daily_metrics', 'product_order_lines', 'product_period_report'], true);
     }
 
     private function keyLabel(ImportBatch $batch): string
     {
         return match ($batch->import_type) {
             'marketplace_daily_metrics' => 'marketplace and date',
-            'product_daily_metrics', 'product_order_lines' => 'ASIN, marketplace and date',
+            'product_daily_metrics', 'product_order_lines', 'product_period_report' => 'ASIN, marketplace and date',
             'marketplace_period_metrics' => 'marketplace and period',
             'shopify_daily_metrics' => 'day',
             'shopify_period_costs' => 'period',
@@ -635,7 +776,8 @@ class ImportService
                 // "114-5211612-2574636 / Shipped / COG: 63,67 / FBA" → the order id
                 $order = trim(explode('/', (string) $v['order_number'])[0]);
                 // Costs are amounts spent: Sellerboard shows them as negative numbers
-                $cost = fn (string $f) => self::cents(ltrim((string) ($v[$f] ?? '0'), '-'));
+                // Sellerboard shows costs as negative amounts and credits (e.g. a COGS reimbursement) as positive ones
+                $cost = fn (string $f) => self::cents(bcmul((string) ($v[$f] ?? '0'), '-1', 4));
                 $record = [
                     'market' => $batch->market, 'currency' => $batch->currency ?: $markets[$batch->market], 'date' => $v['order_date'],
                     'asin' => $v['asin'], 'parent_asin' => null, 'sku' => $v['sku'] ?? null, 'title' => $title ?: null, 'unattributed' => false,
@@ -652,6 +794,46 @@ class ImportService
                 ];
 
                 return [$batch->market.'|'.$v['asin'].'|'.$v['order_date'], $record, $warnings];
+
+            case 'product_period_report':
+                $v['start_date'] = self::reportDate($v['start_date'], false, $batch->date_format, 'Start date');
+                $v['end_date'] = self::reportDate($v['end_date'], true, $batch->date_format, 'End date');
+                if ($v['end_date'] < $v['start_date']) {
+                    throw new InvalidArgumentException('End date is before the start date');
+                }
+                $days = Carbon::parse($v['start_date'])->diffInDays(Carbon::parse($v['end_date'])) + 1;
+                if ($days > self::MAX_REPORT_DAYS) {
+                    throw new InvalidArgumentException('The date range is longer than '.self::MAX_REPORT_DAYS.' days; export a shorter range');
+                }
+                foreach (['units', 'refund_units', 'sessions'] as $count) {
+                    if (($v[$count] ?? 0) < 0) {
+                        throw new InvalidArgumentException(config("data_feeder.types.product_period_report.fields.$count.label").' cannot be negative');
+                    }
+                }
+                // Sellerboard appends "\n COG: 80,34 / Price: 197,76" to the product name
+                $title = isset($v['title']) ? trim((string) preg_replace('~\s*(?:COG:|/\s*Price:).*$~su', '', $v['title'])) : null;
+                // Sellerboard shows costs as negative amounts and credits (e.g. a COGS reimbursement) as positive ones
+                $cost = fn (string $f) => self::cents(bcmul((string) ($v[$f] ?? '0'), '-1', 4));
+                $record = [
+                    'market' => $batch->market, 'currency' => $batch->currency ?: $markets[$batch->market],
+                    'period_start' => $v['start_date'], 'period_end' => $v['end_date'], 'days' => $days,
+                    'asin' => $v['asin'], 'parent_asin' => null, 'sku' => $v['sku'] ?? null, 'title' => $title ?: null, 'unattributed' => false,
+                    'units' => (int) ($v['units'] ?? 0), 'refund_units' => (int) ($v['refund_units'] ?? 0), 'sessions' => (int) ($v['sessions'] ?? 0),
+                    'sales' => self::cents($v['sales'] ?? 0),
+                    'promotion_value' => $cost('promotion_value'),
+                    'ad_spend' => $cost('ad_spend'),
+                    'refunds' => $cost('refund_cost'),
+                    'referral_fees' => '0.00',
+                    'fba_fees' => $cost('amazon_fees'),
+                    'cogs' => $cost('cost_of_goods'),
+                    'profits' => self::cents($v['profits'] ?? 0),
+                    'payout' => self::cents($v['payout'] ?? 0),
+                ];
+                if ($days > 1) {
+                    $warnings[] = "Spread evenly over $days days ({$v['start_date']} to {$v['end_date']})";
+                }
+
+                return [$batch->market.'|'.$v['asin'].'|'.$v['start_date'], $record, $warnings];
 
             case 'product_daily_metrics':
                 if (($v['end_date'] ?? null) !== null && $v['end_date'] !== $v['start_date']) {
@@ -846,6 +1028,132 @@ class ImportService
     /** Columns an order-lines import writes (everything else in the row, e.g. ads and sessions, is kept) */
     private const ORDER_LINE_COLUMNS = ['sales', 'units', 'orders', 'refund_units', 'refunds', 'promotion_value', 'referral_fees', 'fba_fees', 'cogs', 'profits'];
 
+    /** Columns a Products report import writes (orders, ad sales, clicks… from other sources are kept) */
+    private const PERIOD_REPORT_COLUMNS = ['sales', 'units', 'refund_units', 'refunds', 'promotion_value', 'ad_spend', 'referral_fees', 'fba_fees', 'cogs', 'profits', 'payout', 'sessions'];
+
+    /**
+     * A Products report date: a date, or a month ("Aug 2026*", the whole month) whose first day
+     * starts a range and whose last day ends it.
+     */
+    private static function reportDate(string $raw, bool $end, string $format, string $label): string
+    {
+        $s = trim(rtrim(trim($raw), '*'));
+        if (preg_match('/^([A-Za-z]{3,9})\.?\s+(\d{4})$/', $s, $mm)) {
+            $month = Carbon::createFromFormat('!M Y', ucfirst(strtolower(substr($mm[1], 0, 3))).' '.$mm[2]);
+            if ($month === false) {
+                throw new InvalidArgumentException("$label: \"$raw\" is not a recognised month");
+            }
+
+            return ($end ? $month->endOfMonth() : $month)->toDateString();
+        }
+        try {
+            return ValueParser::date($s, $format);
+        } catch (InvalidArgumentException $e) {
+            throw new InvalidArgumentException("$label: {$e->getMessage()}");
+        }
+    }
+
+    /** A range that is exactly a target period: 1–10, 11–20 or 21–end of one month */
+    private static function isTargetPeriod(string $start, string $end): bool
+    {
+        $s = Carbon::parse($start);
+        $e = Carbon::parse($end);
+        if ($s->format('Y-m') !== $e->format('Y-m')) {
+            return false;
+        }
+
+        return match ($s->day) {
+            1 => $e->day === 10,
+            11 => $e->day === 20,
+            21 => $e->day === $e->daysInMonth,
+            default => false,
+        };
+    }
+
+    /**
+     * The Products report's blocks as one import row per ASIN and day. A day covered by several
+     * blocks is taken from one only: a block that is exactly a target period, else the shortest,
+     * else the one later in the file.
+     *
+     * @param  array<string, array>  $blocks
+     * @return list<array>
+     */
+    private function reportDayRows(ImportBatch $batch, array $blocks): array
+    {
+        $owner = [];
+        foreach ($blocks as $b => $block) {
+            $score = [self::isTargetPeriod($block['start'], $block['end']) ? 0 : 1, $block['days'], -$block['order']];
+            $day = Carbon::parse($block['start']);
+            for ($i = 0; $i < $block['days']; $i++, $day->addDay()) {
+                $d = $day->toDateString();
+                if (! isset($owner[$d]) || $score < $owner[$d][1]) {
+                    $owner[$d] = [$b, $score];
+                }
+            }
+        }
+        $rows = [];
+        foreach ($blocks as $b => $block) {
+            $kept = array_keys(array_filter($owner, fn ($o) => $o[0] === $b));
+            if (! $kept) {
+                continue;
+            }
+            $kept = array_flip($kept);
+            foreach ($block['asins'] as $asin => $entry) {
+                $warnings = $entry['warnings'];
+                if ($entry['lines'] > 1) {
+                    $warnings[] = "Sum of {$entry['lines']} SKU rows of this ASIN";
+                }
+                if (count($kept) < $block['days']) {
+                    $warnings[] = count($kept)." of {$block['days']} days taken from this range; the other days come from another range in the file";
+                }
+                foreach (self::spreadOverDays($entry['record']) as $day) {
+                    if (isset($kept[$day['date']])) {
+                        $rows[] = ['row' => $entry['row'], 'status' => 'valid', 'key' => $batch->market.'|'.$asin.'|'.$day['date'],
+                            'values' => $day, 'source' => $entry['source'], 'errors' => [], 'warnings' => $warnings];
+                    }
+                }
+            }
+        }
+
+        return $rows;
+    }
+
+    /** Longest date range one Products report row may cover */
+    private const MAX_REPORT_DAYS = 93;
+
+    /**
+     * A Products report row as one record per day of its range. Amounts are split to the cent and
+     * counts to the unit; the remainder goes to the first days, so the days add up to the file.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function spreadOverDays(array $record): array
+    {
+        $days = $record['days'];
+        $shares = [];
+        foreach (self::PERIOD_REPORT_COLUMNS as $f) {
+            $isCount = in_array($f, ['units', 'refund_units', 'sessions'], true);
+            // Amounts are stored to the cent: split them as whole cents
+            $total = $isCount ? (int) $record[$f] : (int) bcmul((string) $record[$f], '100', 0);
+            $sign = $total < 0 ? -1 : 1;
+            $abs = abs($total);
+            $base = intdiv($abs, $days);
+            $extra = $abs % $days;
+            for ($d = 0; $d < $days; $d++) {
+                $part = $sign * ($base + ($d < $extra ? 1 : 0));
+                $shares[$d][$f] = $isCount ? $part : bcdiv((string) $part, '100', 2);
+            }
+        }
+        $out = [];
+        $start = Carbon::parse($record['period_start']);
+        $base = array_diff_key($record, array_flip(['period_start', 'period_end', 'days']));
+        for ($d = 0; $d < $days; $d++) {
+            $out[] = ['date' => $start->copy()->addDays($d)->toDateString()] + $shares[$d] + $base;
+        }
+
+        return $out;
+    }
+
     /** Order-line values added up per ASIN and day */
     private const ORDER_LINE_SUMS = ['sales', 'units', 'refund_units', 'refunds', 'promotion_value', 'fba_fees', 'cogs', 'profits'];
 
@@ -883,6 +1191,14 @@ class ImportService
         if ($batch->import_type === 'product_order_lines') {
             $row = ['marketplace' => $values['market'], 'currency' => $values['currency'], 'date' => $values['date']];
             foreach (self::ORDER_LINE_COLUMNS as $column) {
+                $row[$column] = $values[$column];
+            }
+
+            return $row;
+        }
+        if ($batch->import_type === 'product_period_report') {
+            $row = ['marketplace' => $values['market'], 'currency' => $values['currency'], 'date' => $values['date']];
+            foreach (self::PERIOD_REPORT_COLUMNS as $column) {
                 $row[$column] = $values[$column];
             }
 
@@ -1048,6 +1364,7 @@ class ImportService
                 break;
             case 'product_daily_metrics':
             case 'product_order_lines':
+            case 'product_period_report':
                 $dates = array_values(array_unique(array_column($records, 'date')));
                 $asins = array_values(array_unique(array_filter(array_column($records, 'asin'))));
                 $names = array_values(array_unique(array_column(array_filter($records, fn ($r) => $r['unattributed']), 'title')));
@@ -1107,6 +1424,7 @@ class ImportService
             'product_costs' => ['unit_cost', 'currency', 'supplier_cost'],
             'product_daily_metrics' => [...array_keys(self::PRODUCT_FACTS), 'exported_ratios'],
             'product_order_lines' => self::ORDER_LINE_COLUMNS,
+            'product_period_report' => self::PERIOD_REPORT_COLUMNS,
             default => array_diff(array_keys($record), ['market', 'date', 'period_start', 'period_end']),
         };
         $diff = [];
@@ -1142,7 +1460,7 @@ class ImportService
             DB::transaction(function () use ($batch, $user) {
                 // Serialise confirmations of the same file for this client
                 ImportBatch::query()->whereKey($batch->id)->lockForUpdate()->first();
-                $replay = ImportBatch::query()->where('client_id', $batch->client_id)->where('import_type', $batch->import_type)
+                $replay = ! $this->replaces($batch) && ImportBatch::query()->where('client_id', $batch->client_id)->where('import_type', $batch->import_type)
                     ->where('file_hash', $batch->file_hash)->where('status', 'committed')->whereKeyNot($batch->id)->lockForUpdate()->exists();
                 if ($replay) {
                     throw new HttpException(409, 'This file has already been imported by another import.');
@@ -1245,10 +1563,17 @@ class ImportService
                         }
                     });
 
+                // Override: what an earlier import of this report stored for these dates and this file no longer has
+                $stale = $this->staleReportRows($batch, true);
+                foreach (array_chunk($stale, 1000) as $ids) {
+                    DB::table('daily_product_metrics')->whereIn('id', $ids)->delete();
+                }
+
                 $batch->forceFill([
                     'status' => 'committed',
                     'rows_valid' => 0,
                     'rows_imported' => $imported,
+                    'rows_removed' => count($stale),
                     'rows_identical' => $batch->rows_identical + $identical,
                     'rows_conflict' => $batch->rows_conflict + $conflicts,
                     'committed_at' => now(),
@@ -1277,7 +1602,7 @@ class ImportService
             throw new HttpException(409, "Import #{$batch->id} is already committed; re-importing the same file adds nothing.");
         }
         ImportRow::query()->where('import_batch_id', $batch->id)->delete();
-        $batch->forceFill(['status' => 'uploaded', 'rows_total' => 0, 'rows_valid' => 0, 'rows_rejected' => 0, 'rows_identical' => 0, 'rows_conflict' => 0, 'rows_imported' => 0, 'error_summary' => null])->save();
+        $batch->forceFill(['status' => 'uploaded', 'rows_total' => 0, 'rows_valid' => 0, 'rows_rejected' => 0, 'rows_identical' => 0, 'rows_conflict' => 0, 'rows_imported' => 0, 'rows_removed' => 0, 'error_summary' => null])->save();
         try {
             $this->inspect($batch, $batch->sheet_name, $batch->header_row);
         } catch (InvalidArgumentException $e) {
@@ -1299,6 +1624,7 @@ class ImportService
             'identical' => $b->rows_identical,
             'conflict' => $b->rows_conflict,
             'imported' => $b->rows_imported,
+            'removed' => (int) $b->rows_removed,
         ];
     }
 

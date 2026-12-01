@@ -8,11 +8,15 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ClientScopedRequest;
 use App\Http\Requests\Targets\CopyTargetsRequest;
 use App\Http\Requests\Targets\CreateTargetPlanRequest;
+use App\Http\Requests\Targets\TargetFeedbackRequest;
 use App\Http\Requests\Targets\TargetMonthRequest;
 use App\Http\Requests\Targets\TargetNoteRequest;
 use App\Http\Requests\Targets\TargetSummaryRequest;
+use App\Http\Requests\Targets\UpdateParentForecastsRequest;
 use App\Http\Requests\Targets\UpdateTargetPlanRequest;
 use App\Models\TargetPlan;
+use App\Services\Targets\TargetBreakdownService;
+use App\Services\Targets\TargetForecastService;
 use App\Services\Targets\TargetPerformanceService;
 use App\Services\Targets\TargetPlanService;
 use App\Support\Targets\PeriodSchedule;
@@ -149,6 +153,45 @@ class TargetController extends Controller
 
         return response()->json($this->tracker()->performance($request->client(), $request->user(), $request->marketplace(), $year, $month)
             + ['canEdit' => $this->canEdit($request)]);
+    }
+
+    /** GET /targets/breakdown: the month as account and parent-ASIN blocks with LY and previous-window comparisons */
+    public function breakdown(TargetMonthRequest $request): JsonResponse
+    {
+        [$year, $month] = $request->yearMonth();
+
+        return response()->json(app(TargetBreakdownService::class)->breakdown($request->client(), $request->user(), $request->marketplace(), $year, $month));
+    }
+
+    /** PUT /targets/feedback: the user's side (BD team or client) of one feedback slot */
+    public function feedback(TargetFeedbackRequest $request): JsonResponse
+    {
+        [$year, $month] = $request->yearMonth();
+        app(TargetBreakdownService::class)->saveFeedback(
+            $request->client(), $request->user(), $request->marketplace(), $year, $month,
+            $request->validated('parent'), $request->validated('period'), $request->validated('body'),
+        );
+
+        return response()->json(['ok' => true]);
+    }
+
+    /** GET /targets/forecasts: each parent's forecast setting, its bases and current forecast */
+    public function forecasts(TargetMonthRequest $request): JsonResponse
+    {
+        [$year, $month] = $request->yearMonth();
+
+        return response()->json(app(TargetForecastService::class)->editor($request->client(), $request->marketplace(), $year, $month)
+            + ['canEdit' => $this->canEdit($request)]);
+    }
+
+    /** PUT /targets/forecasts: save growth settings for some parents and recompute their forecasts */
+    public function updateForecasts(UpdateParentForecastsRequest $request): JsonResponse
+    {
+        [$year, $month] = $request->yearMonth();
+        $service = app(TargetForecastService::class);
+        $service->save($request->client(), $request->user(), $request->marketplace(), $year, $month, $request->rows());
+
+        return response()->json($service->editor($request->client(), $request->marketplace(), $year, $month) + ['canEdit' => true]);
     }
 
     /** GET /targets/summary: monthly target vs actual for every planned month of a year */

@@ -44,7 +44,8 @@ class MoneyBackController extends Controller
             'unmatched' => ['nullable', 'boolean'],
             'asin' => ['nullable', 'string', 'size:10'],
             'search' => ['nullable', 'string', 'max:120'],
-            'sort' => ['nullable', Rule::in(['value', 'date', 'oldest', 'updated'])],
+            'disposition' => ['nullable', Rule::in([...MoneyBackService::DISPOSITIONS, 'none'])],
+            'sort' => ['nullable', Rule::in(['order', 'order_date', 'value', 'date', 'oldest', 'updated'])],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
@@ -84,6 +85,7 @@ class MoneyBackController extends Controller
             'ids.*' => ['integer', 'min:1'],
             'caseStatus' => ['required', Rule::in(MoneyBackService::CASE_STATUSES)],
             'caseId' => ['nullable', 'string', 'max:60'],
+            'disposition' => ['nullable', Rule::in(MoneyBackService::DISPOSITIONS)],
             'comments' => ['nullable', 'string', 'max:2000'],
         ]);
 
@@ -98,6 +100,7 @@ class MoneyBackController extends Controller
         $data = $request->validate([
             'caseStatus' => ['sometimes', Rule::in(MoneyBackService::CASE_STATUSES)],
             'caseId' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'disposition' => ['sometimes', 'nullable', Rule::in(MoneyBackService::DISPOSITIONS)],
             'reimbursedAmount' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:9999999'],
             'comments' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'productAsin' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Za-z0-9]{10}$/'],

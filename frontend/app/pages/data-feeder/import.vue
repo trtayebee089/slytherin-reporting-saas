@@ -374,9 +374,12 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
         <UFormField
           label="Marketplace"
           :required="
-            ['marketplace_daily_metrics', 'product_daily_metrics', 'product_order_lines'].includes(
-              form.importType,
-            )
+            [
+              'marketplace_daily_metrics',
+              'product_daily_metrics',
+              'product_order_lines',
+              'product_period_report',
+            ].includes(form.importType)
           "
           :error="fieldErrors.market"
           description="The marketplace the whole file covers (or map a column later)."
@@ -710,6 +713,9 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
               ['Rejected', batch.counts.rejected, 'text-error'],
               ['Conflicts', batch.counts.conflict, 'text-warning'],
               ['Already stored', batch.counts.identical, 'text-muted'],
+              ...(batch.counts.removed
+                ? [['Old rows removed', batch.counts.removed, 'text-warning'] as const]
+                : []),
               ['Mapping', `v${batch.mappingVersion}`, ''],
             ]"
             :key="String(label)"
@@ -788,6 +794,10 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
           <div class="flex w-full flex-wrap items-center justify-end gap-3">
             <p class="me-auto text-sm text-muted">
               Confirming stores {{ batch.counts.valid }} rows for {{ ui.activeClient.name }}.
+              <template v-if="batch.counts.removed">
+                It also removes {{ batch.counts.removed }} rows an earlier import of this report
+                stored for these dates that this file no longer has.
+              </template>
               <template v-if="batch.importType.startsWith('marketplace_')">
                 Values already stored for the same marketplace and date are replaced; rejected and
                 unchanged rows are skipped.
@@ -801,10 +811,12 @@ const STATUS_CHIP: Record<string, 'neutral' | 'success' | 'error' | 'warning' | 
               :label="
                 batch.counts.valid
                   ? `Confirm import of ${plural(batch.counts.valid, 'row')}`
-                  : 'Nothing new to import'
+                  : batch.counts.removed
+                    ? `Remove ${plural(batch.counts.removed, 'old row')}`
+                    : 'Nothing new to import'
               "
               :loading="busy === 'confirm'"
-              :disabled="!batch.counts.valid"
+              :disabled="!(batch.counts.valid || batch.counts.removed)"
               @click="confirm"
             />
             <p v-else class="text-sm text-muted">A team lead or admin confirms imports.</p>
