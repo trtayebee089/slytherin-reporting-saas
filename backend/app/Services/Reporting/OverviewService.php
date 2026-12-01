@@ -16,7 +16,6 @@ use App\Support\Reporting\Rates;
 use App\Support\Reporting\ReportQuery;
 use App\Support\Reporting\Scorecard;
 use App\Support\Reporting\ShopifyReport;
-use App\Support\Reporting\TenDayReport;
 
 class OverviewService
 {
@@ -31,7 +30,6 @@ class OverviewService
         private readonly MetricsRepository $metrics,
         private readonly AlertService $alerts,
         private readonly Scorecard $scorecard,
-        private readonly TenDayReport $tenDay,
     ) {}
 
     /** GET /overview → OverviewResponse */
@@ -75,9 +73,6 @@ class OverviewService
             'checklist' => $this->checklist($q),
             'marketplaces' => $this->marketplaceBreakdown($q),
             'scorecard' => $this->scorecard->build($q, $withProfit),
-            // 10-day report (Previous · Prediction · Actual · WoW · YoY · Last year): the Amazon part
-            // of Overview › Period report; the Shopify block still comes from the scorecard
-            'tenDay' => $this->tenDay->build($q, $withProfit, $this->metrics->dataThroughByMarketplace($q->client->id)),
             'channels' => $this->channels($q, $daily, $lyDaily),
             'periodTrends' => $this->periodTrends($q),
         ];

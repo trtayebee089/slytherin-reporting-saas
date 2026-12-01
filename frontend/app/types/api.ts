@@ -258,8 +258,6 @@ export interface OverviewResponse {
   marketplaces: MarketplaceBreakdownRow[]
   /** Bi-weekly report grid (previous · current · same period last year), one block per marketplace */
   scorecard: OverviewScorecard
-  /** 10-day report: previous · prediction · actual · WoW · YoY · last year, per Amazon marketplace */
-  tenDay?: TenDayReport
   /** Daily sales per channel (Amazon, then Shopify when loaded): current · previous · last year */
   channels?: ChannelDailySales[]
   /** Last five periods of the selected length (oldest first), each against the same dates last year */
@@ -295,51 +293,6 @@ export interface PeriodTrendPoint {
   /** null = no data loaded for that window */
   values: PeriodTrendValues | null
   lastYearValues: PeriodTrendValues | null
-}
-
-/** One metric row of the report grid. Changes are relative (0.05 = +5%); null = no baseline. */
-/** One metric of the 10-day report (Overview › Period report) */
-export interface TenDayRow {
-  key: string
-  label: string
-  format: 'money' | 'number' | 'percent'
-  better: 'up' | 'down'
-  /** A cost: shown as a negative amount, like the sheet */
-  cost: boolean
-  previous: number | null
-  prediction: number | null
-  /** Whole period once complete; figures to date while the period is in progress */
-  actual: number | null
-  lastYear: number | null
-  /** What WoW / YoY compare: the actual once the period is complete, the prediction until then */
-  basis: 'actual' | 'prediction' | null
-  previousChange: number | null
-  lastYearChange: number | null
-  /** Actual ÷ prediction; null until the actual period is complete */
-  achievement: number | null
-}
-
-export type TenDaySource = 'sellerboard' | 'facts' | null
-
-export interface TenDayBlock {
-  marketplace: MarketplaceCode
-  currency: Currency
-  /** complete: the whole current period is loaded; partial: some days; pending: none yet */
-  status: 'complete' | 'partial' | 'pending'
-  dataThrough: string | null
-  /** targets: Target Planner targets of the period; run_rate: previous period scaled */
-  predictionSource: 'targets' | 'run_rate' | null
-  sources: { previous: TenDaySource; current: TenDaySource; lastYear: TenDaySource }
-  rows: TenDayRow[]
-}
-
-export interface TenDayReport {
-  ranges: { previous: DateRange; current: DateRange; lastYear: DateRange }
-  /** Periods the report can show, newest first; the first is the default (upcoming) one */
-  options: DateRange[]
-  /** Size of the active parent list (0 = no list, every product counts) */
-  activeParents: number
-  blocks: TenDayBlock[]
 }
 
 export interface ReportParent {
@@ -388,6 +341,7 @@ export interface SellerboardParentImport {
   at: string
 }
 
+/** One metric row of the report grid. Changes are relative (0.05 = +5%); null = no baseline. */
 export interface ScorecardRow {
   key: string
   label: string
